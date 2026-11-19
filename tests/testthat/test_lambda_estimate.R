@@ -6,7 +6,7 @@
 # getPar / fit$conditions, is invariant to scaleFactor, and is rejected whenever
 # lambda is not "estimate".
 
-# The 5-location track is too short for the (default) variogram initialisation, which now returns an
+# The 5-location track is too short for the (default) variogram initialization, which now returns an
 # error, so initialValues() is called with type = "neutral" (fitLangevin() calls supply sigma and gamma).
 make_barrier_covs <- function() {
   r <- terra::rast(nrows = 20, ncols = 20, ext = c(-100, 200, -100, 200))

@@ -42,7 +42,7 @@ formatData(
 
 \item{tz}{Character string specifying the time zone for the date/time column. Default: ``UTC''.}
 
-\item{max_dt}{Optional threshold for splitting tracks based on temporal gaps. If the \code{date} column is numeric, \code{max_dt} must be numeric. If the \code{date} column is \code{POSIXt} or character, \code{max_dt} must be a character string specifying a time duration (e.g., "1 hour", "1 day", "2 weeks"). If any calculated time step (\code{dt}) exceeds \code{max_dt}, the track is split, and subsequent locations are assigned a new ID with an incremented suffix (e.g., "_2", "_3"). Default: \code{NULL}.}
+\item{max_dt}{Optional threshold for splitting tracks based on temporal gaps. If the \code{date} column is numeric, \code{max_dt} must be numeric. If the \code{date} column is \code{POSIXt} or character, \code{max_dt} must be a character string specifying a time duration (e.g., "1 hour", "1 day", "2 weeks"). If the time between two consecutive observed locations exceeds \code{max_dt}, the track is split there, and subsequent locations are assigned a new ID with an incremented suffix (e.g., "_2", "_3"). The gap is measured between observed locations, so prediction times added with \code{predTimes} do not hide it (prediction times inside a gap stay with the segment before it). Long data gaps are poorly informed by the movement model and are commonly fitted as separate track segments. Segments with fewer than 2 observed locations are removed. Default: \code{NULL} (no splitting).}
 }
 \value{
 A data frame of class \code{dataLangevin} containing the formatted tracking data. The data frame contains the following columns:

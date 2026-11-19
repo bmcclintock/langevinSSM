@@ -1,4 +1,4 @@
-langevinSSM 0.0.3 2026-11-10
+langevinSSM 0.0.3 2026-11-18
 -----------------
 NEW FEATURES
 
@@ -12,7 +12,7 @@ NEW FEATURES
   (tracks are identical for any ncores, and to previous versions, for a given seed). Without OpenMP support
   (e.g. CRAN's macOS toolchain), the package builds as before and runs serially. On macOS, OpenMP can be
   enabled through ~/.R/Makevars (CPPFLAGS += -Xclang -fopenmp, LDFLAGS += -lomp); the TMB part of the
-  package now honours the same user Makevars as R CMD INSTALL (including ~/.R/Makevars-<platform>).
+  package now honors the same user Makevars as R CMD INSTALL (including ~/.R/Makevars-<platform>).
 
 * cAIC also has an 'ncores' argument (OpenMP).
 
@@ -21,7 +21,7 @@ NEW FEATURES
 
 BUG FIXES
 
-* Previously the cell index was computed with floor(asDouble(x)) while the tape was being recorded, which froze the cell (and hence the raster values) at the taping location. When the inner optimisation moved a location into a neighbouring cell, the tape kept using the old cell's values.
+* Previously the cell index was computed with floor(asDouble(x)) while the tape was being recorded, which froze the cell (and hence the raster values) at the taping location. When the inner optimisation moved a location into a neighboring cell, the tape kept using the old cell's values.
 
 
 langevinSSM 0.0.1 2026-10-12

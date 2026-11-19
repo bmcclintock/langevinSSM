@@ -5,8 +5,8 @@
 // Raster covariate surfaces for langevinSSM (TMB template) and simulateLangevin (Rcpp).
 //
 // Each covariate layer (and the barrier signed-distance grid) is represented by an
-// INTERPOLATING QUINTIC B-SPLINE through the cell-centre values:
-//   * it reproduces every cell-centre value exactly;
+// INTERPOLATING QUINTIC B-SPLINE through the cell-center values:
+//   * it reproduces every cell-center value exactly;
 //   * it is C^4 continuous, so the habitat gradient (force) and its derivatives up to third
 //     order are continuous across cell edges.  The inner Hessian needs the 2nd derivatives of
 //     the surface, its derivative (used by TMB's Laplace gradient) the 3rd, and continuity of
@@ -70,7 +70,7 @@ namespace langevin_raster {
 // For degree p the surface on a cell is a tensor product of degree-p polynomials built from a
 // W x W window of coefficients, W = p + 1, starting LO = -(p - 1) / 2 cells from the cell's
 // lower-left index: p = 1: cells i0..i0+1;  p = 3: i0-1..i0+2;  p = 5: i0-2..i0+3.
-// Degree 1 with no prefilter is exactly bilinear interpolation of the cell-centre values.
+// Degree 1 with no prefilter is exactly bilinear interpolation of the cell-center values.
 // ---------------------------------------------------------------------------
 static const int SPLINE_WMAX = 6;
 
@@ -212,7 +212,7 @@ struct SplineTable {
   int nrow, ncol, nlayer;
   int degree;                 // 1 (bilinear), 3 (bicubic) or 5 (quintic)
   double xmin, ymax, resx, resy;
-  bool clamp;                 // TRUE: clamp to the hull of cell centres (barrier);
+  bool clamp;                 // TRUE: clamp to the hull of cell centers (barrier);
                               // FALSE: surface and derivatives are 0 outside the hull (covariates)
   std::vector<double> coef;
   // Barrier only: neg_cell[j0 * ncol + i0] = 1 if the spline can be negative somewhere in cell
@@ -316,7 +316,7 @@ struct SplineTable {
     }
     const int K = k1 < deg ? k1 : deg;           // highest non-vanishing single-direction order
     int i0 = (int) std::floor(u), j0 = (int) std::floor(v);
-    // Degree 1 at the last centre: use the cell to the left/top (t = 1) so the window stays in range
+    // Degree 1 at the last center: use the cell to the left/top (t = 1) so the window stays in range
     if (deg == 1) { if (i0 > ncol - 2 && ncol > 1) i0 = ncol - 2; if (j0 > nrow - 2 && nrow > 1) j0 = nrow - 2; }
     double tu = u - i0, tv = v - j0;
     double wu[SPLINE_WMAX][SPLINE_WMAX], wv[SPLINE_WMAX][SPLINE_WMAX];
@@ -998,7 +998,7 @@ void potential_force(Type x, Type y, const langevin_raster::SplinePtr &cov_splin
 // cannot use the latent velocity), the w-weighted average force is
 //   h_bar = h(x_0) + (1/2) m Laplacian(h)(x_0),   m = int w(s) M(s) ds / int w(s) ds,
 // where M(s) is the per-coordinate mean squared displacement at lag s.  A ring of n >= 3
-// equally spaced points at radius r, with centre weight c and the remaining weight shared
+// equally spaced points at radius r, with center weight c and the remaining weight shared
 // equally, has per-coordinate second moment (1 - c) r^2 / 2, zero cross moment and zero odd
 // moments (n = 4 and n = 8).  So the ring average reproduces h_bar to second order when
 //   r* = sqrt(2 m / (1 - c)).
@@ -1018,7 +1018,7 @@ void potential_force(Type x, Type y, const langevin_raster::SplinePtr &cov_splin
 //
 // Radius used (both models): r = zetaScale * r*, so zetaScale = 1 is the moment-matched radius.
 // Following Blackwell & Matthiopoulos (2024), fitLangevin evaluates r* at FIXED values of sigma and
-// gamma derived from the data before optimisation (error-corrected variogram estimates), passed as
+// gamma derived from the data before optimization (error-corrected variogram estimates), passed as
 // DATA, so the smoothing neighbourhood does not change with the parameters being estimated.
 // (The previous rule zetaScale * sqrt(2 pi) * sigma * sqrt(D) ignored gamma and scaled as
 // sqrt(D) although sigma is a velocity scale in this model; at gamma D << 1 it was 10 to 30
@@ -1070,7 +1070,7 @@ TYPE ud_smooth_IW_ratio(TYPE a) {
 }
 
 // Ring radius used by calculate_smooth_gradient(); see the derivation above.
-// c = centre weight (curweight).  model == 1: underdamped.
+// c = center weight (curweight).  model == 1: underdamped.
 TEMPLATE_HEADER
 TYPE smooth_gradient_radius(TYPE sigma, TYPE gamma, TYPE dt_step, TYPE c, TYPE zetaScale, int model) {
   if (model == 1) {
@@ -1099,7 +1099,7 @@ MATRIX calculate_smooth_gradient(TYPE x, TYPE y, TYPE z,
                                  int model) {
 
   // Ring radius: moment-matched to the force kernel of the transition density (see
-  // smooth_gradient_radius).  weights(0) is the centre weight (curweight).  sigma and gamma here are
+  // smooth_gradient_radius).  weights(0) is the center weight (curweight).  sigma and gamma here are
   // the fixed smoothing values supplied as DATA (not the parameters being estimated).
   TYPE neighborhood_size = smooth_gradient_radius(sigma, gamma, dt_step,
                                                   TYPE(VEC_ELT(weights, 0)), zetaScale, model);

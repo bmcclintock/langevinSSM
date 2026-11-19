@@ -244,6 +244,8 @@ extract_tmb_estimates <- function(fit, obj, sdreport_out, re, map, data, scaleFa
 #' @param control A list of control parameters for the outer optimization. For \code{optMethod="nlminb"}, see \code{\link[stats]{nlminb}}. For \code{optMethod="nloptr"}, these arguments are directly mapped to the \code{opts} list in \code{\link[nloptr]{nloptr}}. The defaults for \code{optMethod="nloptr"} are \code{maxeval = eval.max} (1000), \code{xtol_rel = 1e-8} and \code{ftol_rel = 1e-12}. Internally, the objective is divided by the norm of its gradient at the starting values (when this exceeds 1) so that the first step of gradient-based NLopt algorithms is of unit length; the reported objective is on the original scale, as is the trace printed with \code{control = list(print_level = 1)} (\code{f(x)} is the negative log-likelihood; \code{print_level = 3} also prints the working-scale parameters).
 #' @param getJointPrecision Logical indicating whether or not to return the joint precision matrix for the random effects. Default: \code{FALSE}.
 #' @param calcSE Logical indicating whether or not to calculate standard errors for the parameter estimates. Default: \code{TRUE}.
+#' @param foldGuard Logical (or a positive number). If \code{TRUE}, the outer optimizer rejects any point at which the inner Hessian (of the latent path) is not positive definite with margin \code{1e-3} (or the number given). Near such points (``folds'', see \code{\link{checkFit}}) the Laplace approximation breaks down and the optimizer is otherwise drawn towards them. Rejected points are returned to the optimizer as non-finite, so the line search shortens the step (with \code{optMethod = "nloptr"}, the gradient at a rejected point is returned as 0, without redoing the inner optimization there). The optimizer restarts from the best point after an error, a false convergence (\code{nlminb}) or a negative NLopt status, within \code{iter.max} iterations (\code{nlminb}) or \code{maxeval} evaluations (\code{nloptr}) in total. The Laplace approximation requires a positive definite inner Hessian. Costs one sparse Cholesky factorization per evaluation (small compared with the inner optimization). Default: \code{FALSE}.
+#' @param check Logical. Run \code{\link{checkFit}} (with the same \code{ncores}) after fitting and store the result in \code{fit$check}; its report is printed as a message (\code{suppressMessages} silences it; \code{print(fit$check)} shows it again) and a short warning names any potential problem. Default: \code{FALSE}.
 #' @param ncores Number of threads (OpenMP) used to evaluate the likelihood and its derivatives. The likelihood is
 #' split into \code{ncores} parts (sums over time steps and observations) that are evaluated in parallel. Default:
 #' \code{getOption("langevinSSM.ncores", 1)}, i.e. a single thread unless set by the user, e.g. with
@@ -319,11 +321,11 @@ extract_tmb_estimates <- function(fit, obj, sdreport_out, re, map, data, scaleFa
 #'   \item \strong{3. Fixed to custom values:} To fix a parameter to a specific value other than the default, include the custom value in \code{par} and explicitly map it to \code{NA} in \code{map} (e.g., \code{par = list(psi = 1.5), map = list(psi = factor(NA))}).
 #' }
 #'
-#' \strong{Gradient interpolation (\code{grad}):} the force is the gradient of the covariate surfaces, which are interpolated from the raster cell-centre values by an interpolating tensor-product B-spline of degree 5 (\code{"quintic"}), 3 (\code{"cubic"}) or 1 (\code{"bilinear"}). All three pass exactly through the cell values, and in all three the raster cell is looked up afresh from the current location at every evaluation of the objective. They differ in smoothness, which matters for the Laplace approximation: the inner (latent-path) problem uses the 2nd and 3rd derivatives of the surface, and TMB's gradient of the marginal likelihood the 4th. With \code{"quintic"} all of these are continuous, so the marginal likelihood and its gradient are smooth. With \code{"cubic"} the force and its first derivative are continuous but the 3rd derivative of the surface jumps at cell edges, so the marginal likelihood is slightly non-smooth; the inner Hessian is cheaper. With \code{"bilinear"} the force itself jumps at every cell edge and its derivatives within a cell are zero, which makes each inner step cheap but the inner problem non-smooth; the outer optimizer can then report false convergence and stop at different points from different starting values. \code{"bilinear"} is mainly useful for quick exploratory fits or comparison with earlier versions of the package; check its results against \code{"cubic"} or \code{"quintic"}. The estimates (in particular \code{beta}) depend somewhat on the interpolation, because the gradient of a rough raster is not uniquely defined; \code{simLangevin}, \code{predLangevin}, \code{cAIC} and \code{residuals} use the setting stored in the fit.
+#' \strong{Gradient interpolation (\code{grad}):} the force is the gradient of the covariate surfaces, which are interpolated from the raster cell-center values by an interpolating tensor-product B-spline of degree 5 (\code{"quintic"}), 3 (\code{"cubic"}) or 1 (\code{"bilinear"}). All three pass exactly through the cell values, and in all three the raster cell is looked up afresh from the current location at every evaluation of the objective. They differ in smoothness, which matters for the Laplace approximation: the inner (latent-path) problem uses the 2nd and 3rd derivatives of the surface, and TMB's gradient of the marginal likelihood the 4th. With \code{"quintic"} all of these are continuous, so the marginal likelihood and its gradient are smooth. With \code{"cubic"} the force and its first derivative are continuous but the 3rd derivative of the surface jumps at cell edges, so the marginal likelihood is slightly non-smooth; the inner Hessian is cheaper. With \code{"bilinear"} the force itself jumps at every cell edge and its derivatives within a cell are zero, which makes each inner step cheap but the inner problem non-smooth; the outer optimizer can then report false convergence and stop at different points from different starting values. \code{"bilinear"} is mainly useful for quick exploratory fits or comparison with earlier versions of the package; check its results against \code{"cubic"} or \code{"quintic"}. The estimates (in particular \code{beta}) depend somewhat on the interpolation, because the gradient of a rough raster is not uniquely defined; \code{simLangevin}, \code{predLangevin}, \code{cAIC} and \code{residuals} use the setting stored in the fit.
 #'
 #' \strong{Gradient smoothing:} Setting \code{smoothGradient=TRUE} applies the smoothing approach of Blackwell and Matthiopoulos (2024) to the gradients of the habitat selection covariates (\code{spatialCovs}), which can help reduce attenuation bias in habitat selection coefficients when observations are obtained at a coarser time resolution than the underlying continuous-time movement process.
 #' This approach smooths the gradient at each location by taking a weighted average of the gradients at neighboring locations, with weights and neighborhood determined by the parameters (\code{npoints}, \code{curweight}, and \code{zetaScale}).
-#' The \code{npoints} neighbours lie on a ring of radius \eqn{r} around the current location (equally spaced; weight \code{(1-curweight)/npoints} each, \code{curweight} at the centre), so the smoothed gradient is a discrete average of the gradient over the positions the animal may occupy during the interval.
+#' The \code{npoints} neighbors lie on a ring of radius \eqn{r} around the current location (equally spaced; weight \code{(1-curweight)/npoints} each, \code{curweight} at the center), so the smoothed gradient is a discrete average of the gradient over the positions the animal may occupy during the interval.
 #' The transition density holds the force fixed at its value at the start of each interval \eqn{\Delta}, whereas in the continuous-time process it acts along the path; to second order the force averaged over the interval (weighted as in the transition mean) is \eqn{h(x) + \frac{1}{2} m \nabla^2 h(x)}, where \eqn{m} is the correspondingly weighted mean squared displacement per coordinate.
 #' The ring has second moment \eqn{(1-c) r^2/2} per coordinate (\eqn{c} = \code{curweight}) for both \code{npoints = 4} and \code{npoints = 8}, so it reproduces this correction when \eqn{r^* = \sqrt{2m/(1-c)}}.
 #' For the underdamped model, with \eqn{a = \gamma\Delta}, \deqn{m = \frac{2\sigma^2}{\gamma^2}\,\frac{a^2/2 - 2a + 3 - (3+a)e^{-a}}{a - 1 + e^{-a}},}
@@ -405,7 +407,7 @@ extract_tmb_estimates <- function(fit, obj, sdreport_out, re, map, data, scaleFa
 #' @importFrom utils modifyList
 #' @importFrom TMB MakeADFun sdreport oneStepPredict
 #' @export
-fitLangevin <- function(data, model = c("underdamped","overdamped"), obs_dist = c("Gaussian", "t", "Huber"), spatialCovs, barrier = NULL, par, lambda = "tied", barrierOnset = NULL, prior = NULL, map=NULL, coord = c("x", "y"), scaleFactor = 1, grad = c("quintic", "cubic", "bilinear"), smoothGradient = FALSE, npoints = 4, curweight = 0.5, zetaScale = 1, hessian=FALSE, silent=TRUE, method="BFGS", optMethod=c("nlminb", "nloptr"), inner.control=list(maxit=1000), control = list(trace=0,iter.max=1000,eval.max=1000), getJointPrecision = FALSE, calcSE = TRUE, ncores = getOption("langevinSSM.ncores", 1L)){
+fitLangevin <- function(data, model = c("underdamped","overdamped"), obs_dist = c("Gaussian", "t", "Huber"), spatialCovs, barrier = NULL, par, lambda = "tied", barrierOnset = NULL, prior = NULL, map=NULL, coord = c("x", "y"), scaleFactor = 1, grad = c("quintic", "cubic", "bilinear"), smoothGradient = FALSE, npoints = 4, curweight = 0.5, zetaScale = 1, hessian=FALSE, silent=TRUE, method="BFGS", optMethod=c("nlminb", "nloptr"), inner.control=list(maxit=1000), control = list(trace=0,iter.max=1000,eval.max=1000), getJointPrecision = FALSE, calcSE = TRUE, ncores = getOption("langevinSSM.ncores", 1L), foldGuard = FALSE, check = FALSE){
 
   if(!inherits(data,"dataLangevin")) stop("'data' is not formatted as a 'dataLangevin' object. See ?formatData")
 
@@ -475,7 +477,7 @@ fitLangevin <- function(data, model = c("underdamped","overdamped"), obs_dist = 
     stop("At least one habitat covariate must remain in spatialCovs after isolating the barrier constraint.")
   }
 
-  # Smoothing radius (Blackwell & Matthiopoulos 2024): fixed before optimisation, derived from the data only
+  # Smoothing radius (Blackwell & Matthiopoulos 2024): fixed before optimization, derived from the data only
   smoothPar <- if (!smoothGradient) NULL else if (!is.null(attr(data, "smoothPar"))) attr(data, "smoothPar") else
     .smooth_par_data(data, model, obs_dist, spatialCovs, coord)   # attribute: set internally by predLangevin()
   par <- initialValues(data, model, obs_dist, par, spatialCovs, coord, lambda = if (lambda_mode == 2L) "estimate" else NULL)
@@ -525,10 +527,17 @@ fitLangevin <- function(data, model = c("underdamped","overdamped"), obs_dist = 
   } else {
     start <- proc.time()
 
+    guard <- isTRUE(foldGuard) || is.numeric(foldGuard)
+    eig_tol <- if (is.numeric(foldGuard)) foldGuard else 1e-3
+
     if (optMethod == "nlminb") {
-      fit <- try({
-        do.call(stats::nlminb,args = list(start = obj2$par, objective = obj2$fn, gradient = obj2$gr, control=control))
-      }, silent = TRUE)
+      if (guard) {
+        fit <- try(.guarded_nlminb(obj2, control, eigTol = eig_tol), silent = TRUE)
+      } else {
+        fit <- try({
+          do.call(stats::nlminb,args = list(start = obj2$par, objective = obj2$fn, gradient = obj2$gr, control=control))
+        }, silent = TRUE)
+      }
     } else if (optMethod == "nloptr") {
 
       # map standard BFGS to the nloptr equivalent
@@ -551,9 +560,9 @@ fitLangevin <- function(data, model = c("underdamped","overdamped"), obs_dist = 
       # NLopt's gradient methods (e.g. L-BFGS) start from an identity Hessian, so the first trial point
       # is x0 - g(x0): a step as long as the initial gradient, which for a poor start can be
       # hundreds of units in log(sigma)/log(gamma). The Laplace approximation is NaN there, and every
-      # such point costs a long, failing inner optimisation. nlminb avoids this by limiting its first
+      # such point costs a long, failing inner optimization. nlminb avoids this by limiting its first
       # step. Dividing the objective by the initial gradient norm (when > 1) limits the first step to
-      # unit length. This does not change the minimiser; ftol_rel is unaffected and the objective is
+      # unit length. This does not change the minimizer; ftol_rel is unaffected and the objective is
       # reported unscaled.
       g0 <- try(obj2$gr(obj2$par), silent = TRUE)
       fscale <- if (inherits(g0, "try-error") || !all(is.finite(g0))) 1 else max(1, sqrt(sum(g0^2)))
@@ -562,36 +571,37 @@ fitLangevin <- function(data, model = c("underdamped","overdamped"), obs_dist = 
       # print_level >= 1: f(x); >= 3: also x.
       print_level <- if (is.null(opts$print_level)) 0L else as.integer(opts$print_level)
       opts$print_level <- 0L
-      n_f <- 0L; n_g <- 0L
-      fit_try <- try({
-        nloptr::nloptr(x0 = obj2$par,
-                       eval_f = function(x) {
-                         n_f <<- n_f + 1L
-                         v <- obj2$fn(x)
-                         if (print_level >= 1L) {
-                           cat("iteration: ", n_f, "\n", sep = "")
-                           if (print_level >= 3L) cat("\tx = ( ", paste(sprintf("%f", x), collapse = ", "), " )\n", sep = "")
-                           cat("\tf(x) = ", sprintf("%f", v), "\n", sep = "")
-                         }
-                         v / fscale
-                       },
-                       eval_grad_f = function(x) { n_g <<- n_g + 1L; obj2$gr(x) / fscale },
-                       opts = opts)
-      }, silent = TRUE)
 
-      if (!inherits(fit_try, "try-error")) {
-        # Format nloptr output to match expected nlminb structure
-        fit <- list(
-          par = fit_try$solution,
-          objective = fit_try$objective * fscale,
-          convergence = if (fit_try$status < 0) fit_try$status else 0, # Map negative nloptr statuses to an error code
-          message = fit_try$message,
-          iterations = fit_try$iterations,
-          evaluations = c("function" = n_f, "gradient" = n_g)
-        )
-        names(fit$par) <- names(obj2$par)
+      # one nloptr run from x0 with objective fn and gradient gr, formatted like nlminb output
+      run_nloptr <- function(x0, fn, gr, maxeval = opts$maxeval) {
+        o <- opts; o$maxeval <- maxeval
+        n_f <- 0L; n_g <- 0L
+        r <- nloptr::nloptr(x0 = x0,
+                            eval_f = function(x) {
+                              n_f <<- n_f + 1L
+                              v <- fn(x)
+                              if (print_level >= 1L) {
+                                cat("iteration: ", n_f, "\n", sep = "")
+                                if (print_level >= 3L) cat("\tx = ( ", paste(sprintf("%f", x), collapse = ", "), " )\n", sep = "")
+                                cat("\tf(x) = ", sprintf("%f", v), "\n", sep = "")
+                              }
+                              v / fscale
+                            },
+                            eval_grad_f = function(x) { n_g <<- n_g + 1L; gr(x) / fscale },
+                            opts = o)
+        par <- r$solution; names(par) <- names(obj2$par)
+        list(par = par,
+             objective = r$objective * fscale,
+             convergence = if (r$status < 0) r$status else 0, # Map negative nloptr statuses to an error code
+             message = r$message,
+             iterations = r$iterations,
+             evaluations = c("function" = n_f, "gradient" = n_g))
+      }
+
+      if (guard) {
+        fit <- try(.guarded_opt(obj2, run_nloptr, budget = opts$maxeval, eigTol = eig_tol), silent = TRUE)
       } else {
-        fit <- fit_try
+        fit <- try(run_nloptr(obj2$par, obj2$fn, obj2$gr), silent = TRUE)
       }
     }
 
@@ -667,7 +677,20 @@ fitLangevin <- function(data, model = c("underdamped","overdamped"), obs_dist = 
   fit$tmb_setup$map$log_lambda <- factor(NA)
 
 
+  fit$conditions$foldGuard <- foldGuard
+
   fit <- class_fitLangevin(fit)
+  # free the TMB objective now: its memory is held in C++ (invisible to R's garbage collector), so with several
+  # fits in one session (pilot, main fit, refits in fixFolds) a 20k-step model otherwise runs out of memory.
+  # Downstream functions rebuild the objective from fit$tmb_setup when they need it.
+  try(TMB::FreeADFun(obj2), silent = TRUE); rm(obj2); invisible(gc(verbose = FALSE))
+  if (isTRUE(check)) {
+    message("   Checking the fit (see ?checkFit)...")
+    fit$check <- checkFit(fit, data, orig_spatialCovs, ncores = ncores, verbose = FALSE)
+    # the report as a message (indented, silenced with suppressMessages), a short warning only for potential problems
+    message(paste0("\n", paste0("   ", utils::capture.output(print(fit$check)), collapse = "\n"), "\n"))
+    if (!fit$check$ok) warning(.check_headline(fit$check), call. = FALSE)
+  }
   return(fit)
 }
 

@@ -9,9 +9,9 @@
 #' @details
 #' The SDF \eqn{d} is the Euclidean distance to the boundary between the allowed and restricted areas, positive in the allowed area and negative in the restricted area. Its zero contour is the boundary itself, and \eqn{|\nabla d| = 1}. With \eqn{d} exact, the barrier force \eqn{-\lambda\min(d,0)\nabla d} is the penalization of Delporte et al. (2025), \eqn{-(x - \pi(x))/\lambda_D} with \eqn{\pi(x)} the projection onto the allowed area and \eqn{\lambda_D = 1/\lambda}.
 #'
-#' \strong{Polygons} (recommended when available, e.g. a vector coastline): the distance from every cell centre of \code{template} to the polygon boundary is computed exactly (\code{\link[sf]{st_distance}}), and the sign from polygon membership of the cell centre. The coastline is therefore represented as given, not as a raster staircase. \code{x} and \code{template} must share a projected CRS (distances in map units). Computation time grows with the number of cells and polygon vertices (roughly a minute per million cells for a detailed coastline).
+#' \strong{Polygons} (recommended when available, e.g. a vector coastline): the distance from every cell center of \code{template} to the polygon boundary is computed exactly (\code{\link[sf]{st_distance}}), and the sign from polygon membership of the cell center. The coastline is therefore represented as given, not as a raster staircase. \code{x} and \code{template} must share a projected CRS (distances in map units). Computation time grows with the number of cells and polygon vertices (roughly a minute per million cells for a detailed coastline).
 #'
-#' \strong{Raster mask}: the boundary is taken to be the cell edges between allowed and restricted cells. The distance between cell centres of opposite type is computed by \code{\link[terra]{distance}} and reduced by half a cell (\eqn{d = \mathrm{sign}(d_c)(|d_c| - r/2)}, with \eqn{r} the cell size), so that \eqn{d} is (approximately) the distance to that cell edge: \eqn{|d| = r/2} at the centres of the cells adjacent to the boundary and \eqn{|\nabla d| \approx 1} across it. Without the correction the field jumps by two cells across the boundary, which is a kink in the barrier force and an artificial steepening of it near the boundary; the interpolated zero contour (the cell edges) is the same either way. Along diagonal or irregular boundaries the cell-edge staircase is an approximation of the true boundary; supply polygons when they are available.
+#' \strong{Raster mask}: the boundary is taken to be the cell edges between allowed and restricted cells. The distance between cell centers of opposite type is computed by \code{\link[terra]{distance}} and reduced by half a cell (\eqn{d = \mathrm{sign}(d_c)(|d_c| - r/2)}, with \eqn{r} the cell size), so that \eqn{d} is (approximately) the distance to that cell edge: \eqn{|d| = r/2} at the centers of the cells adjacent to the boundary and \eqn{|\nabla d| \approx 1} across it. Without the correction the field jumps by two cells across the boundary, which is a kink in the barrier force and an artificial steepening of it near the boundary; the interpolated zero contour (the cell edges) is the same either way. Along diagonal or irregular boundaries the cell-edge staircase is an approximation of the true boundary; supply polygons when they are available.
 #'
 #' @return A \code{\link[terra]{SpatRaster-class}} object (one layer named \code{"barrier"}) containing the signed distance field. Positive values represent distance into the allowed area; negative values represent distance into the restricted area. The object is assigned a \code{"barLangevin" = TRUE} attribute, and a \code{"barrierSource"} attribute (\code{"raster"} or \code{"polygons"}).
 #'
@@ -85,18 +85,18 @@ prepBarrier <- function(x, template = NULL, restricted = FALSE) {
   message("   Calculating signed distance field for barrier...")
 
   # distance() of a raster with NA cells gives, for each NA cell, the distance to the nearest non-NA
-  # cell centre (and 0 for non-NA cells)
+  # cell center (and 0 for non-NA cells)
   d_allowed <- terra::distance(terra::classify(maskRast, cbind(1, NA)))     # allowed cells -> nearest restricted
   d_restricted <- terra::distance(terra::classify(maskRast, cbind(0, NA)))  # restricted cells -> nearest allowed
   sdf <- d_allowed - d_restricted                                           # positive allowed, negative prohibited
-  # centre-to-centre -> centre-to-cell-edge
+  # center-to-center -> center-to-cell-edge
   sdf <- sign(sdf) * (abs(sdf) - r[1] / 2)
 
   terra::crs(sdf) <- orig_crs
   sdf
 }
 
-# Exact signed distance from the cell centres of 'template' to the boundary of polygons
+# Exact signed distance from the cell centers of 'template' to the boundary of polygons
 .sdf_polygons <- function(x, template, restricted) {
   if (is.null(template) || !inherits(template, "SpatRaster")) {
     stop("'template' (a terra::SpatRaster defining the grid) is required when 'x' is polygons.")

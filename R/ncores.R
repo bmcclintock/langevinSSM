@@ -49,7 +49,7 @@
 # .restore_tmb_threads(), typically via on.exit()).  Must be called before TMB::MakeADFun: the objective is taped in
 # 'ncores' parts (one per thread) when the object is created, and evaluated with that many threads.  (An object taped
 # in several parts remains valid when the number of threads is changed afterwards; it is then evaluated with the new
-# number of threads.)  TMB's automatic parallelisation ('autopar') is not used, so the split is the one defined by
+# number of threads.)  TMB's automatic parallelization ('autopar') is not used, so the split is the one defined by
 # the parallel_accumulator in the template.  Returns NULL if the TMB library has no OpenMP support.
 .set_tmb_threads <- function(ncores) {
   if (!.tmb_has_openmp()) return(NULL)

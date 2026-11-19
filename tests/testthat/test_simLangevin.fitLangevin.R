@@ -13,7 +13,7 @@ df <- data.frame(id=factor(1), date=seq(0,1,0.1), dt=c(0, rep(0.1, 10)),
                  x.err=1, y.err=1, smaj=NA_real_, smin=NA_real_, eor=NA_real_)
 exDat <- class_dataLangevin(df)
 
-# These tracks are too short for the default (variogram) initialisation of gamma, which now returns an
+# These tracks are too short for the default (variogram) initialization of gamma, which now returns an
 # error, so gamma is supplied: 1/median(dt) (= 10 here, 60 for the 1-minute track below), the "neutral"
 # value that initialValues() previously fell back to, so the fits are unchanged.
 # Suppress warnings to catch any Hessian ill-conditioning on the tiny track

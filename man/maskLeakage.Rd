@@ -9,10 +9,8 @@ maskLeakage(
   maskRast,
   level = 0.999,
   tolerance = 0,
-  coord = c("mu.x", "mu.y"),
-  psi = 1,
-  tau = c(1, 1),
-  rho_o = 0,
+  coord = NULL,
+  obsError = NULL,
   template = NULL,
   restricted = FALSE
 )
@@ -26,13 +24,16 @@ maskLeakage(
 
 \item{tolerance}{Numeric. A buffer distance (in the spatial units of the raster or polygons). Density falling within this distance of the allowed area is not flagged as a leakage. Default is 0.}
 
-\item{coord}{Character vector of length 2 specifying the names of the coordinate columns in \code{x} (e.g., c("mu.x", "mu.y"), c("x", "y")). Default is c("mu.x", "mu.y").}
+\item{coord}{Character vector of length 2: the coordinate columns to assess. Default: \code{NULL}, i.e. the
+estimated locations (\code{c("mu.x", "mu.y")}) of a \code{fitLangevin} object, the true locations
+(\code{c("mu.x", "mu.y")}) of a \code{simLangevin} object, and the observed locations (\code{c("x", "y")}) of a
+\code{dataLangevin} object. Other columns (e.g. \code{c("mu.x_pr", "mu.y_pr")} from \code{\link{routeTracks}})
+are assessed as points without error.}
 
-\item{psi}{Numeric. Scaling multiplier for the semi-minor axis of Argos error ellipses. Used only when \code{x} is a \code{dataLangevin} object. Default is 1.}
-
-\item{tau}{Numeric vector of length 2. Scaling multipliers for the x- and y-axis standard deviations of LS/GPS observations. Used only when \code{x} is a \code{dataLangevin} object. Default is c(1, 1).}
-
-\item{rho_o}{Numeric between -1 and 1. Correlation between the x- and y-axis errors for LS/GPS observations. Used only when \code{x} is a \code{dataLangevin} object. Default is 0.}
+\item{obsError}{The observation error model, used for the observed locations (\code{coord = c("x", "y")}) of a
+\code{dataLangevin} or \code{simLangevin} object: a \code{fitLangevin} object (its \code{obs_dist} and observation
+parameters), an \code{\link{obsError}} object, or a list of observation parameters (Gaussian errors). Default:
+\code{NULL} (Gaussian, the reported errors as they are).}
 
 \item{template}{A \code{\link[terra]{SpatRaster-class}} defining the grid on which the density is evaluated when \code{maskRast} is polygons (see \code{\link{prepBarrier}}). Required for polygons and ignored otherwise.}
 
@@ -53,7 +54,8 @@ A list containing two data frames:
   \item{leaked_data}{A data frame containing only the offending locations, with columns:
     \itemize{
       \item \code{obs_index}: The row index of the location.
-      \item \code{restricted_density}: The proportion of the error distribution in the restricted area.
+      \item \code{restricted_density}: The proportion of the error distribution in the restricted area
+        (\code{1 - support} of \code{\link{obsSupport}}).
       \item \code{leak_depth}: The distance the point penetrated into the restricted area.
     }
   }
@@ -61,10 +63,30 @@ A list containing two data frames:
 }
 \description{
 Evaluates the proportion and severity of track locations that cross into restricted spatial boundaries,
-based on the bivariate normal probability density of the observation error or estimated uncertainty for the true locations.
+based on the probability distribution of the observation error (the observation error model of
+\code{\link{fitLangevin}}, see \code{\link{obsError}}) or of the estimated uncertainty of the true locations.
 }
 \details{
-The barrier is converted to a signed distance field (SDF) \eqn{d} by \code{\link{prepBarrier}} (positive in the allowed area). The density is evaluated on the cells of its grid: a cell is restricted if \eqn{d < -}\code{tolerance} at its centre. With a raster mask and \code{tolerance = 0}, the mask itself is used. The leakage depth is \eqn{-d} at the location. For polygons, \eqn{d} is the exact distance from each cell centre of \code{template} to the polygon boundary. Computing it for a large \code{template} can take a long time, so when calling \code{maskLeakage} repeatedly, compute \code{prepBarrier(polygons, template)} once and pass the result.
+The barrier is converted to a signed distance field (SDF) \eqn{d} by \code{\link{prepBarrier}} (positive in the
+allowed area). A point is restricted if \eqn{d < -}\code{tolerance} (bilinear interpolation of \eqn{d}). The leakage
+depth is \eqn{-d} at the location. For polygons, \eqn{d} is the exact distance from each cell center of
+\code{template} to the polygon boundary. Computing it for a large \code{template} can take a long time, so when
+calling \code{maskLeakage} repeatedly, compute \code{prepBarrier(polygons, template)} once and pass the result.
 
-If \code{x} is a \code{fitLangevin} object that was optimized with \code{getJointPrecision = TRUE}, the function extracts the covariance between the latent x and y coordinates by solving the sparse Cholesky factorization of the joint precision matrix.
+The restricted probability of each location is \code{1 - support} of \code{\link{obsSupport}}, integrated over the
+distribution of the location:
+\itemize{
+  \item \strong{Observed locations} (\code{dataLangevin} or \code{simLangevin}, \code{coord = c("x", "y")}): the
+    observation error model of \code{\link{fitLangevin}}, i.e. the error ellipse (with \code{psi} or the power law)
+    or \code{x.err}/\code{y.err} (with \code{tau} and \code{rho_o}), and the Gaussian, t or pseudo-Huber distribution
+    (\code{obs_dist}, with \code{df} or \code{k}), all from \code{obsError}. Passing the fit as \code{obsError} gives
+    the errors as the model sees them.
+  \item \strong{Estimated locations} (\code{fitLangevin}): the Laplace approximation of the posterior of the
+    latent locations, Gaussian with the standard errors of \code{mu}. If the fit was optimized with
+    \code{getJointPrecision = TRUE}, the covariance between the latent x and y coordinates is extracted by solving
+    the sparse Cholesky factorization of the joint precision matrix; otherwise they are taken as independent.
+  \item Locations without error (no error columns, or other \code{coord}) are points: restricted or not.
+}
+The integration is stratified over the radial probability of the distribution and is accurate in the far tail,
+so \code{level} can be close to 1 and \code{1 - level} small (see \code{\link{obsSupport}}).
 }

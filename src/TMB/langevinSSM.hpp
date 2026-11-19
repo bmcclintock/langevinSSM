@@ -104,7 +104,7 @@ Type log_pnorm_upper(Type x)
 // log P(Z > z) for Z ~ GH(lam, chi, psi) (the 1D distribution of log_dgh1).
 // Z is a normal variance mixture, Z | W ~ N(0, W) with W ~ GIG(lam, chi, psi), so
 //   P(Z > z) = E[ Phi(-z / sqrt(W)) ].
-// The expectation is computed by 24-point Gauss-Hermite quadrature in v = log W, centred and scaled at the
+// The expectation is computed by 24-point Gauss-Hermite quadrature in v = log W, centered and scaled at the
 // approximate mode of the integrand (for z > 0 the factor Phi(-z/sqrt(w)) ~ exp(-z^2/(2w)) adds z^2 to chi).
 // The rule is fixed, so the result is a smooth AD function of (z, lam, chi, psi); the relative error of the
 // tail probability is below 2e-5 for k >= 0.3 and below 1e-6 for k >= 2 (checked against numerical integration).
@@ -388,7 +388,7 @@ Type langevinSSM(objective_function<Type>* obj)
       cov_layer_weights(asDouble(z_prev), all_z_values, n_zvals_cov, cov_offset, n_covs, f_lay, f_wl, f_ci);
       Type h0 = Type(0.0), h1 = Type(0.0);
       if (smoothGradient) {
-        // Ring average of the covariate force (see calculate_smooth_gradient); barrier at the centre only.
+        // Ring average of the covariate force (see calculate_smooth_gradient); barrier at the center only.
         Type rad = smooth_gradient_radius(smooth_sigma, smooth_gamma, dt_step, Type(weights(0)), zetaScale, process_model);
         potential_force(x_prev, y_prev, cov_spline, f_lay, f_wl, f_ci, beta, asDouble(weights(0)), bar_t, lambda_t, h0, h1);
         int n_points = weights.size();

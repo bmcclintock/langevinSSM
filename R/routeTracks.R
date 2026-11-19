@@ -91,6 +91,11 @@ routeTracks <- function(data, maskRast) {
 
   has_missing <- any(is.na(data[[x_col]])) | any(is.na(data[[y_col]]))
 
+  # row index: the routed coordinates are matched back by row, not by (id, date). Two rows of a track with the
+  # same date (allowed by formatData, with a warning) would otherwise be joined to each other: 2 x 2 rows, and the
+  # second observation replaced by a copy of the first
+  data$.row <- seq_len(nrow(data))
+
   if (has_missing) {
     message("   Pre-interpolating missing locations to route the entire track...")
 
@@ -119,7 +124,7 @@ routeTracks <- function(data, maskRast) {
 
   # Snap ALL points (observed or interpolated) that fall on land to the coastline
   if (any(in_barrier)) {
-    message("   Snapping land-bound points to the barrier boundary before routing...")
+    message("   Snapping inside points to the barrier boundary before routing...")
 
     nogo_boundary <- sf::st_cast(nogo_poly, "MULTILINESTRING")
     bad_pts <- full_sf[in_barrier, ]
@@ -154,7 +159,7 @@ routeTracks <- function(data, maskRast) {
 
     # If trimming crashes or leaves < 2 points, skip routing for this track entirely
     if (inherits(trimmed_sf, "try-error") || nrow(trimmed_sf) < 2) {
-      warning(sprintf("Track %s is entirely on land or lacks sufficient valid points. Skipping routing for this track.", trk_id), call. = FALSE)
+      warning(sprintf("Track %s is entirely within boundary or lacks sufficient valid points. Skipping routing for this track.", trk_id), call. = FALSE)
     } else {
       trk_sf <- trimmed_sf
 
@@ -180,7 +185,7 @@ routeTracks <- function(data, maskRast) {
   safe_coords <- sf::st_coordinates(track_routed_sf)
   obs_routed <- data.frame(
     id = track_routed_sf$id,
-    date = track_routed_sf$date,
+    .row = track_routed_sf$.row,
     mu.x_pr = safe_coords[, 1],
     mu.y_pr = safe_coords[, 2],
     pr_idx = 1:nrow(track_routed_sf) # Keep sequence to track inserted waypoints
@@ -192,20 +197,25 @@ routeTracks <- function(data, maskRast) {
   if ("mu.x_pr" %in% names(data)) data$mu.x_pr <- NULL
   if ("mu.y_pr" %in% names(data)) data$mu.y_pr <- NULL
 
+  # Elapsed model time of each row, from the input dt (not from the dates): dt can differ from the date
+  # differences on purpose (dt = 0 for fixes that share a latent state, dt = 0 at a segment start), and the
+  # time unit is not needed (it is lost if the data went through dplyr or data.frame())
+  data$.t_model <- stats::ave(data$dt, as.character(data$id), FUN = function(z) cumsum(c(0, z[-1])))
+
   # Join original data to obs_routed using full_join to retain pathroutr's inserted rows
   data_routed <- data %>%
-    dplyr::full_join(obs_routed, by = c("id", "date")) %>%
-    dplyr::arrange(id, date, pr_idx)
+    dplyr::full_join(obs_routed, by = c("id", ".row")) %>%
+    dplyr::arrange(id, date, .row, pr_idx)
 
   # Flag inserted waypoints. pathroutr duplicates the attributes of the segment's starting node.
   # For any given id & date block, the first row is the original node; subsequent rows are inserted.
   data_routed <- data_routed %>%
-    dplyr::group_by(id, date) %>%
+    dplyr::group_by(id, .row) %>%
     dplyr::mutate(is_inserted = dplyr::row_number() > 1) %>%
     dplyr::ungroup()
 
   # Wipe out observation data for inserted waypoints (they are latent padding locations, not observations)
-  cols_to_na <- setdiff(names(data), c("id", "date", "dt"))
+  cols_to_na <- setdiff(names(data), c("id", "date", "dt", ".row"))
   for(col in cols_to_na) {
     if(col %in% names(data_routed)) {
       data_routed[data_routed$is_inserted, col] <- NA
@@ -214,7 +224,7 @@ routeTracks <- function(data, maskRast) {
 
   # Bring in temp_x and temp_y as fallback for mu.x_pr / mu.y_pr
   data_routed <- data_routed %>%
-    dplyr::left_join(dplyr::select(full_dat, id, date, temp_x, temp_y), by = c("id", "date")) %>%
+    dplyr::left_join(dplyr::select(full_dat, .row, temp_x, temp_y), by = ".row") %>%
     dplyr::mutate(
       mu.x_pr = ifelse(is.na(mu.x_pr), temp_x, mu.x_pr),
       mu.y_pr = ifelse(is.na(mu.y_pr), temp_y, mu.y_pr)
@@ -239,7 +249,8 @@ routeTracks <- function(data, maskRast) {
   data_routed <- data_routed %>%
     dplyr::group_by(id) %>%
     dplyr::mutate(
-      date_num = stats::approx(x = 1:dplyr::n(), y = date_num, xout = 1:dplyr::n(), rule = 2)$y
+      # (a track with a single time has no inserted waypoints and nothing to interpolate)
+      date_num = if (sum(!is.na(date_num)) >= 2) stats::approx(x = 1:dplyr::n(), y = date_num, xout = 1:dplyr::n(), rule = 2)$y else date_num
     ) %>%
     dplyr::ungroup()
 
@@ -257,20 +268,18 @@ routeTracks <- function(data, maskRast) {
   data_routed$date_num <- NULL
   data_routed$is_inserted <- NULL
 
-  # Recalculate dt
-  time.unit <- attr(data, "time.unit")
-  is_numeric_date <- is.numeric(data_routed$date)
-
+  # dt: each input row keeps its time step; the step to a row after inserted waypoints is shared among them
+  # (the waypoints are spread evenly in time, as their dates are)
   data_routed <- data_routed %>%
     dplyr::group_by(id) %>%
     dplyr::mutate(
-      dt = if (is_numeric_date) {
-        c(0, as.numeric(diff(date)))
-      } else {
-        c(0, as.numeric(difftime(date[-1], date[-dplyr::n()], units = time.unit)))
-      }
+      .t_model = if (sum(!is.na(.t_model)) >= 2) stats::approx(x = 1:dplyr::n(), y = .t_model, xout = 1:dplyr::n(), rule = 2)$y else dplyr::coalesce(.t_model, 0),
+      dt = c(0, diff(.t_model))
     ) %>%
     dplyr::ungroup()
+  data_routed$.t_model <- NULL
+  data_routed$.row <- NULL
+  time.unit <- attr(data, "time.unit")
 
   # Re-apply the dataLangevin class to ensure downstream compatibility
   data_routed <- as.data.frame(data_routed)

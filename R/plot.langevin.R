@@ -327,7 +327,7 @@ plot.resLangevin <- function(x, tracks = NULL, by = NULL, data = NULL, ...) {
 
   if (!is.null(data) && is.null(by)) warning("'data' is only used with 'by'; it is ignored.", call. = FALSE)
 
-  # --- tracks only (original behaviour) ---
+  # --- tracks only (original behavior) ---
   if (is.null(by)) {
     if (is.null(tracks)) return(.generate_res_plots(resids, obs_dist = obs_dist))
     tracks_to_plot <- if (length(tracks) == 1 && tracks[1] == "all") unique(resids$id) else tracks

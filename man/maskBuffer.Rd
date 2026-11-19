@@ -25,8 +25,8 @@ a padding zone along the boundary. Like \code{\link{prepBarrier}}, the barrier c
 \details{
 The buffer distance is \code{bufferCells} times the cell size (\eqn{b r}). The buffering uses the signed distance field (SDF) \eqn{d} of \code{\link{prepBarrier}}:
 \itemize{
-  \item \strong{Raster mask}: an allowed cell stays allowed if the distance between its centre and the centre of the nearest restricted cell is greater than \eqn{b r}, i.e. \eqn{d + r/2 > b r} (\eqn{d} is measured to the cell edge). Cells that are \code{NA} in the mask remain \code{NA}.
-  \item \strong{Polygons}: a cell of \code{template} is allowed if its centre lies in the allowed area more than \eqn{b r} from the polygon boundary (\eqn{d > b r}, with \eqn{d} exact).
+  \item \strong{Raster mask}: an allowed cell stays allowed if the distance between its center and the center of the nearest restricted cell is greater than \eqn{b r}, i.e. \eqn{d + r/2 > b r} (\eqn{d} is measured to the cell edge). Cells that are \code{NA} in the mask remain \code{NA}.
+  \item \strong{Polygons}: a cell of \code{template} is allowed if its center lies in the allowed area more than \eqn{b r} from the polygon boundary (\eqn{d > b r}, with \eqn{d} exact).
   \item \strong{prepBarrier() output}: as for polygons (\eqn{d > b r}). Supplying the SDF avoids recomputing it.
 }
 }

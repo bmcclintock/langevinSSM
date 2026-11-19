@@ -13,7 +13,7 @@
 #' @param predTimes An optional data frame containing custom times at which to predict the animal's location. Must contain columns corresponding to the \code{id} and \code{date} arguments. If provided, the returned \code{dataLangevin} object will be padded with these dates, leaving coordinate and error columns as \code{NA}. Any additional columns in \code{predTimes} that match existing columns in \code{data} will be preserved for these padded rows. Default: \code{NULL}.
 #' @param time.unit Character string specifying the time unit for the time steps. Default: ``hours''.
 #' @param tz Character string specifying the time zone for the date/time column. Default: ``UTC''.
-#' @param max_dt Optional threshold for splitting tracks based on temporal gaps. If the \code{date} column is numeric, \code{max_dt} must be numeric. If the \code{date} column is \code{POSIXt} or character, \code{max_dt} must be a character string specifying a time duration (e.g., "1 hour", "1 day", "2 weeks"). If any calculated time step (\code{dt}) exceeds \code{max_dt}, the track is split, and subsequent locations are assigned a new ID with an incremented suffix (e.g., "_2", "_3"). Default: \code{NULL}.
+#' @param max_dt Optional threshold for splitting tracks based on temporal gaps. If the \code{date} column is numeric, \code{max_dt} must be numeric. If the \code{date} column is \code{POSIXt} or character, \code{max_dt} must be a character string specifying a time duration (e.g., "1 hour", "1 day", "2 weeks"). If the time between two consecutive observed locations exceeds \code{max_dt}, the track is split there, and subsequent locations are assigned a new ID with an incremented suffix (e.g., "_2", "_3"). The gap is measured between observed locations, so prediction times added with \code{predTimes} do not hide it (prediction times inside a gap stay with the segment before it). Long data gaps are poorly informed by the movement model and are commonly fitted as separate track segments. Segments with fewer than 2 observed locations are removed. Default: \code{NULL} (no splitting).
 #' @return A data frame of class \code{dataLangevin} containing the formatted tracking data. The data frame contains the following columns:
 #' \item{id}{Animal ID}
 #' \item{date}{Date/time of observation}
@@ -226,10 +226,12 @@ formatData <- function(data, id = "id", date = "date", coord = c("x", "y"), lc =
       max_dt_num <- as.numeric(as.difftime(val, units = unit), units = time.unit)
     }
 
+    # the gap is measured between observed locations, so padded prediction times (NA coordinates) inside a gap
+    # do not hide it; prediction times in a gap stay with the segment before it
     out <- out %>%
       dplyr::group_by(id) %>%
       dplyr::mutate(
-        split_flag = dt > max_dt_num,
+        split_flag = .gap_split(dt, !is.na(x) & !is.na(y), max_dt_num),
         segment = cumsum(split_flag) + 1,
         max_seg = max(segment), # Check if the track splits at all
         id = ifelse(max_seg > 1, paste0(as.character(id), "_", segment), as.character(id))
@@ -305,4 +307,12 @@ formatData <- function(data, id = "id", date = "date", coord = c("x", "y"), lc =
   out <- class_dataLangevin(out, time.unit = time.unit)
 
   return(out)
+}
+
+# rows where a new segment starts: an observed location more than max_dt after the previous observed location
+.gap_split <- function(dt, obs, max_dt) {
+  tcum <- cumsum(dt)
+  last <- cummax(ifelse(obs, seq_along(obs), 0L))   # last observed row up to each row
+  prev <- c(0L, last[-length(last)])                # last observed row before each row
+  obs & prev > 0 & (tcum - tcum[pmax(prev, 1L)]) > max_dt
 }

@@ -1,5 +1,5 @@
 #' @importFrom utils globalVariables
-utils::globalVariables(c("mu.x", "mu.y", "vel.x", "vel.y", "id", "psi", "tau", "dt", "x", "y", "smaj", "smin", "eor", "x.err", "y.err", "val", "lag", "UD", "type", "theoretical", "uid", "i", "split_flag", "segment","max_seg","mu.x_pr","mu.y_pr",".data","temp_x","temp_y","pr_idx","date_num","lower","upper"))
+utils::globalVariables(c("mu.x", "mu.y", "vel.x", "vel.y", "id", "psi", "tau", "dt", "x", "y", "smaj", "smin", "eor", "x.err", "y.err", "val", "lag", "UD", "type", "theoretical", "uid", "i", "split_flag", "segment","max_seg","mu.x_pr","mu.y_pr",".data","temp_x","temp_y","pr_idx","date_num","lower","upper",".t_model"))
 
 #' Example Spatial Covariates
 #'
@@ -135,6 +135,13 @@ print.fitLangevin <- function(x, ...) {
   nat_est <- x$estimates$natural
 
   stats::printCoefmat(nat_est, digits = 4, signif.stars = FALSE, na.print = "NA", ...)
+
+  if (!is.null(x$check)) {
+    nout <- if (is.null(x$check$outliers)) 0 else nrow(x$check$outliers)
+    cat("\nFit check:         ", if (isTRUE(x$check$ok)) "no potential problems found" else "potential problems found",
+        if (nout) sprintf("(%d outlier(s) inside the barrier, see fit$check$outliers)", nout) else "",
+        "- print(fit$check) for the report\n")
+  }
 
   boundsWarning(x, as_warning = FALSE)
 

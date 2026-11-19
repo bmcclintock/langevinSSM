@@ -17,17 +17,45 @@ model <- "underdamped"
 # expand raster boundaries by 200 kilometers in every direction
 covs_buffered <- getCovs(buffer_meters = 200000, target_res = 821.408)
 
-# flip the mask so water = 1 (allowed) and land = 0 (restricted)
-mask <- terra::ifel(covs_buffered$mask == 0, 1, 0)
+# Land: full-resolution GSHHG coastline polygons (level 1) instead of the ETOPO 1' land mask (elevation > 0).
+# ETOPO misses the inner 1-4 km of the narrow fjords: 172 of the 182 GPS fixes more than one cell inside the ETOPO
+# land are in water by the GSHHG polygons. Only the polygons in the study area are read (from the zip on GitHub,
+# without downloading all 150 MB) and saved once
+library(sf)
+sf_use_s2(FALSE)
+box <- st_as_sfc(st_bbox(covs_buffered$bathy))
+gshhg <- "applications/narwhal/GSHHS_f_L1_narwhal.gpkg"
+if (!file.exists(gshhg)) {
+  url <- "https://github.com/GenericMappingTools/gshhg-gmt/releases/download/2.3.7/gshhg-shp-2.3.7.zip"
+  ll <- st_as_text(st_as_sfc(st_bbox(st_transform(st_segmentize(box, 10000), 4326))))
+  land <- try(st_read(paste0("/vsizip//vsicurl/", url, "/GSHHS_shp/f/GSHHS_f_L1.shp"), wkt_filter = ll, quiet = TRUE), silent = TRUE)
+  if (inherits(land, "try-error")) {                           # GDAL without remote access: download the zip once
+    zipfile <- tempfile(fileext = ".zip")
+    options(timeout = max(3600, getOption("timeout")))
+    download.file(url, zipfile, mode = "wb")
+    land <- st_read(paste0("/vsizip/", zipfile, "/GSHHS_shp/f/GSHHS_f_L1.shp"), wkt_filter = ll, quiet = TRUE)
+    unlink(zipfile)
+  }
+  land <- suppressWarnings(st_intersection(st_make_valid(st_transform(land, crs(covs_buffered$bathy))), box))
+  land <- st_collection_extract(land[!st_is_empty(land), ], "POLYGON")
+  st_write(land, gshhg, quiet = TRUE)
+}
+land <- st_read(gshhg, quiet = TRUE)
+
+# water = 1 (allowed), land = 0 (restricted): a cell is land if its center is inside a GSHHG polygon
+mask <- terra::rasterize(terra::vect(land), terra::rast(covs_buffered$bathy), field = 0, background = 1)
 plotRaster(mask,extent=origextent)
-maskBuff <- maskBuffer(mask,bufferCells = 0)
+maskBuff <- maskBuffer(mask,bufferCells=0)
 plotRaster(maskBuff,extent=origextent)
 
-barrier <- prepBarrier(maskBuff)
+# exact signed distance (m) from each cell centre to the GSHHG coastline (positive at sea, negative on land)
+barrier <- prepBarrier(land, template = covs_buffered$bathy, restricted = TRUE)
 
 d2c <- barrier
 
-bathy <- covs_buffered$bathy
+# ETOPO has the fjord heads that GSHHG puts in water as land (elevation mostly 0-100 m there):
+# their depth is set to 0 m, the shoreline
+bathy <- terra::ifel(covs_buffered$bathy > 0, 0, covs_buffered$bathy)
 
 plot(bathy, main = "bathymetry")
 plotRaster(d2c,extent=origextent)
@@ -46,12 +74,13 @@ narDat <- narFilt <- formatData(narRaw, id="ID", date="datetime_UTC", coord=c("X
 
 covs <- list(bathy=scale(bathy * maskBuff), barrier = barrier)
 
-# number of locations in land cells
+# number of locations in land cells (ETOPO land mask: 8384, 40%)
 leaksDat <- maskLeakage(narDat,mask, level=1.e-6, tolerance=0,coord=c("x","y"))
 
 plotRaster(mask,extent = origextent)+geom_point(aes(x=x,y=y),data=narFilt,col="#E69F00")
 
-narFilt <- routeTracks(narFilt,maskBuff)
+# starting path: each track routed around land
+narFilt <- routeTracks(narFilt,maskBuff)                     # ~14 min with the GSHHG mask (finer fjords), seconds with ETOPO
 leaksRoute <- maskLeakage(narFilt,mask, level=1, tolerance=res(mask)[1]*2+1,coord=c("mu.x_pr","mu.y_pr"))
 
 onset <- 5000
@@ -68,3 +97,8 @@ narFit <- fitLangevin(narFilt, model = model, spatialCovs = covs, barrier = "bar
 plot(narFit,spatialCovs=covs,data=narFilt,extent=origextent,normalize=TRUE,maskRast=maskBuff)
 # number of estimated locations with no support less than 1 cell inland
 narLeaks <- maskLeakage(narFit,mask,level=1,tolerance = res(mask)[1]+1.e-6)
+
+narSim <- simLangevin(model=narFit,data=narFilt,spatialCovs=covs,conditional=FALSE,timeStep="5 mins")
+plot(narSim,spatialCovs=covs["bathy"],extent=origextent,maskRast=maskBuff)
+simLeaks <- maskLeakage(narSim,mask,level=1,tolerance = res(mask)[1]+1.e-6)
+

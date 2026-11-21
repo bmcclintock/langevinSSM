@@ -57,6 +57,7 @@ A data frame of class \code{dataLangevin} containing the formatted tracking data
 \item{eor}{Error ellipse orientation (in radians)}
 \item{x.err}{Standard deviation of the x-coordinate error}
 \item{y.err}{Standard deviation of the y-coordinate error}
+\item{animal}{Only with \code{max_dt}: the animal of each track segment (the \code{id} before any splitting)}
 }
 \description{
 \code{formatData} takes a data frame or \code{sf} object containing tracking data and formats it for use with the \code{\link{fitLangevin}} function. It is a modified version of the \code{format_data} function from the \href{https://ianjonsen.github.io/aniMotum/}{aniMotum} package.

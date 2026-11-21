@@ -30,7 +30,7 @@
 #'  \item \code{beta}: Initialized as a vector of zeros with length equal to the number of spatial covariates.
 #'  \item \code{sigma} and \code{gamma} (``underdamped'' model only):
 #'  \itemize{
-#'   \item \code{type="variogram"} (default): a measurement-error-corrected variogram estimator. The mean squared displacement between locations is computed as a function of time lag (pooled across tracks and binned on a log scale). The habitat-driven process is approximated by the same Langevin process in a quadratic potential whose stationary variance matches the error-corrected variance of the observed locations (a damped harmonic oscillator for the underdamped model; an Ornstein-Uhlenbeck process for the overdamped model). The model variogram plus a measurement error term, \eqn{\psi(e_i + e_j)} where \eqn{e_i} is the trace of the error covariance matrix of location \eqn{i} implied by the error ellipse or standard errors, is fitted by weighted least squares with \eqn{\psi} free. If no error information is available, a constant nugget is estimated instead. This removes the dominant bias of the naive estimators when the measurement error is large compared with the movement between consecutive locations. Because real habitat potentials are not quadratic, \code{gamma} tends to be overestimated (by a factor of about 2-4 in simulations), but it is typically within an order of magnitude of the maximum likelihood estimate. If the variogram fit fails (e.g., too few locations), the ``neutral'' values are used with a message.
+#'   \item \code{type="variogram"} (default): a measurement-error-corrected variogram estimator. The mean squared displacement between locations is computed as a function of time lag (pooled across tracks and binned on a log scale). The habitat-driven process is approximated by the same Langevin process in a quadratic potential whose stationary variance matches the error-corrected variance of the observed locations (a damped harmonic oscillator for the underdamped model; an Ornstein-Uhlenbeck process for the overdamped model). The model variogram plus a measurement error term, \eqn{\psi(e_i + e_j)} where \eqn{e_i} is the trace of the error covariance matrix of location \eqn{i} implied by the error ellipse or standard errors, is fitted by weighted least squares with \eqn{\psi} free. If no error information is available, a constant nugget is estimated instead. For the underdamped model, oscillations faster than the Nyquist frequency of the shortest lag (\eqn{\pi/\tau_{min}}) are excluded, because the variogram cannot distinguish them from measurement error. This removes the dominant bias of the naive estimators when the measurement error is large compared with the movement between consecutive locations. Because real habitat potentials are not quadratic, \code{gamma} tends to be overestimated (by a factor of about 2-4 in simulations), but it is typically within an order of magnitude of the maximum likelihood estimate. If the variogram fit fails (e.g., too few locations), the ``neutral'' values are used with a message.
 #'   \item \code{type="neutral"}: \code{sigma} is initialized using a heuristic assuming standard diffusive scaling, \eqn{\sqrt{\text{mean}(R^2 / (2 \Delta))}}, where \eqn{R^2} is the squared displacement between consecutive non-missing observations and \eqn{\Delta} is the time step; \code{gamma} is initialized as \eqn{1 / \text{median}(\Delta)}. These ignore measurement error and can be orders of magnitude too large when measurement error dominates the step lengths.
 #'   \item \code{type="empirical"} (underdamped only): \code{gamma} is initialized from the lag-1 autocorrelation of the finite-differenced velocities, and \code{sigma} by a method-of-moments estimator. Measurement error makes the velocity autocorrelation negative, in which case this reverts to ``neutral''.
 #'  }
@@ -389,18 +389,24 @@ variogram_init <- function(data, model, coord) {
   idx <- split(which(ok), data$id[ok])
   idx <- idx[vapply(idx, length, integer(1)) > 2]
   if (!length(idx)) return(NULL)
-  v <- vapply(idx, function(i) stats::var(data[[coord[1]]][i]) + stats::var(data[[coord[2]]][i]) - mean(e[i]), numeric(1))
   n_i <- vapply(idx, length, integer(1))
-  s2 <- sum(v * n_i) / sum(n_i)
-  if (!is.finite(s2) || s2 <= 0) s2 <- max(vg$r2)
+  ## location variance and mean error trace (weighted across tracks); the stationary variance is V - psi * E with
+  ## the same psi as the nugget. Subtracting E itself (psi = 1) fails when the nominal errors are much larger than
+  ## the real ones.
+  V <- sum(n_i * vapply(idx, function(i) stats::var(data[[coord[1]]][i]) + stats::var(data[[coord[2]]][i]), numeric(1))) / sum(n_i)
+  E <- sum(n_i * vapply(idx, function(i) mean(e[i]), numeric(1))) / sum(n_i)
 
   use_err <- any(vg$e > 0)
   w <- 1 / vg$se^2
   tau_min <- min(vg$tau); tau_max <- max(vg$tau)
 
   nugget <- function(p) if (use_err) exp(p) * vg$e else exp(p)
-  nug0 <- if (use_err) 0 else log(max(vg$r2[1] / 2, 1e-12))
-  sig0 <- sqrt(max(vg$r2[nrow(vg)] - if (use_err) vg$e[nrow(vg)] else 0, vg$r2[nrow(vg)] / 10) / tau_max)  # rough L/T scale
+  s2_of <- function(p) if (use_err) V - exp(p) * E else V
+  ## psi starts: 1 if the stationary variance stays positive, and at most the shortest-lag variogram over its error
+  ## (the nugget cannot be larger) and half of V / E
+  nug0 <- if (use_err) unique(c(if (V > E) 0, log(min(1, vg$r2[1] / vg$e[1], 0.5 * V / E) * c(1, 0.5, 0.1)))) else
+    log(max(vg$r2[1] / 2, 1e-12))
+  sig0 <- sqrt(max(vg$r2[nrow(vg)], 1e-12) / tau_max)  # rough L/T scale
 
   wls <- function(m) { if (any(!is.finite(m))) return(1e300); sum(w * (vg$r2 - m)^2) }
   best <- NULL
@@ -411,12 +417,16 @@ variogram_init <- function(data, model, coord) {
 
   if (model == "underdamped") {
     f <- function(p) {
+      s2 <- s2_of(p[3]); if (!(s2 > 0)) return(1e300)
       s2v <- exp(2 * p[1]); g <- exp(p[2]); k <- 2 * s2v / s2
+      ## an oscillation faster than the Nyquist frequency of the shortest lag looks like noise in the variogram
+      ## and cannot be identified (it would otherwise absorb the measurement error, with psi -> 0)
+      if (k - g^2 / 4 > (pi / tau_min)^2) return(1e300)
       wls(4 * (s2v / k) * (1 - dho_acf(vg$tau, g, k)) + nugget(p[3]))
     }
     for (lg in log(c(0.01, 0.1, 1, 10) / tau_min))
       for (ls in log(sig0 * c(0.1, 1, 10)))
-        try_fit(c(ls, lg, nug0), f)
+        for (nu in nug0) try_fit(c(ls, lg, nu), f)
     if (is.null(best)) return(NULL)
     sigma <- exp(best$par[1]); gamma <- exp(best$par[2])
     # keep gamma within the range the data can inform
@@ -425,11 +435,12 @@ variogram_init <- function(data, model, coord) {
     return(c(sigma = sigma, gamma = gamma))
   } else {
     f <- function(p) {
+      s2 <- s2_of(p[2]); if (!(s2 > 0)) return(1e300)
       s2d <- exp(2 * p[1])
       wls(2 * s2 * (-expm1(-s2d * vg$tau / s2)) + nugget(p[2]))
     }
-    for (ls in log(sqrt(s2 / tau_max) * c(0.1, 1, 10, 100)))
-      try_fit(c(ls, nug0), f)
+    for (ls in log(sqrt(max(vg$r2) / tau_max) * c(0.1, 1, 10, 100)))
+      for (nu in nug0) try_fit(c(ls, nu), f)
     if (is.null(best)) return(NULL)
     sigma <- exp(best$par[1])
     if (!is.finite(sigma) || sigma <= 0) return(NULL)

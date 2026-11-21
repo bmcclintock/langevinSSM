@@ -25,8 +25,8 @@ checkFit(
 
 \item{jumps}{Logical. Run the jump test (two extra objective evaluations per parameter)? Default: \code{TRUE}.}
 
-\item{ncores}{Number of threads (OpenMP) used to evaluate the objective for the checks. Default: the value
-used for the fit, \code{fit$conditions$ncores}.}
+\item{ncores}{Number of threads (OpenMP) used to evaluate the objective for the checks (the result does not
+depend on it). Default: the value used for the fit, \code{fit$conditions$ncores}.}
 
 \item{eigTol}{Smallest eigenvalue of a track segment's block of the inner Hessian below which the segment
 is called a fold. Default: the \code{foldGuard} margin of the fit, else \code{1e-3}. When the fit used \code{foldGuard} (with the same value), did not
@@ -69,8 +69,9 @@ An object of class \code{checkLangevin}: a list with
     area) and \code{mahal} (the residual in units of the fitted error, \eqn{\sqrt{r^\top S^{-1} r}}).}
   \item{inside}{all observations inside the barrier beyond their error, with \code{path_depth}, \code{mahal} and
     \code{held}, or \code{NULL}.}
-  \item{lambdaSuggested}{a fixed barrier strength (0.8 x the stability limit of the longest time step at the
-    estimated sigma and gamma), or \code{NULL}.}
+  \item{lambdaSuggested}{a fixed barrier strength: 0.8 x the stability limit of the longest time step at the
+    estimated sigma and gamma (the first value of the grid of \code{\link{chooseLambda}}, which also checks
+    that it gives the same objective and path when the sums are split differently), or \code{NULL}.}
   \item{time}{elapsed time in seconds.}
 }
 }
@@ -87,11 +88,9 @@ located observation and (sometimes) strong local curvature of the habitat force,
 two optima, one on either side of an obstacle. Where they meet the segment \emph{folds}: the inner Hessian becomes singular, the
 Laplace approximation breaks down and the objective jumps when the path switches side. The outer optimizer
 is drawn to such points, which shows up as false convergence, \code{NaN} standard errors, results that
-depend on the starting values or on \code{ncores}, or a fit that "converges" to different values each run.
+depend on the starting values or on rounding, or a fit that "converges" to different values each run.
 
-All checks use the objective built with \code{ncores} threads. Results agree with a single thread up to
-floating-point rounding (see \code{\link{fitLangevin}}); whether a fit is the same with 1 and with more
-threads can be checked by refitting.
+Whether the optimum is sensitive to rounding can be checked with \code{\link{checkRounding}}.
 
 The checks are:
 \describe{
@@ -137,7 +136,8 @@ The checks are:
     every grid line, which puts small steps into the Laplace objective; the optimizer can stop on one.}
   \item{barrier}{with \code{lambda = "tied"} the wall strength at every step is the stability limit of that
     step, which makes the barrier extremely stiff for short steps. If potential problems are found, a fixed value
-    below the stability limit of the longest step (\code{lambdaSuggested}) is a better-behaved choice. A
+    below the stability limit of the longest step (\code{lambdaSuggested}, or better \code{\link{chooseLambda}})
+    is a better-behaved choice. A
     stiff restoring force combined with an explicit discretization is the classic source of instability.}
 }
 Each check takes about as long as one to two outer iterations of the fit (the jump test: 2 objective
@@ -150,5 +150,6 @@ gradient, the Hessian and the sensitivity of the estimate to the data and starti
 practice for fitting nonlinear and state-space models.
 }
 \seealso{
-\code{\link{dropFixes}}, \code{\link{smoothCovs}}, \code{\link{trimTracks}}, \code{\link{fitLangevin}}
+\code{\link{dropFixes}}, \code{\link{smoothCovs}}, \code{\link{trimTracks}}, \code{\link{fitLangevin}},
+  \code{\link{chooseLambda}}, \code{\link{checkRounding}}
 }

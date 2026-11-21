@@ -27,8 +27,7 @@
 #' @param conditional Logical. If \code{TRUE}, simulates tracks conditional on the observed data (imputation), adding observation error to the drawn latent states based on the measurement error information in \code{data}. If \code{FALSE}, simulates an entirely new track forwards in time (e.g. for posterior predictive check). Default: \code{FALSE}.
 #' @param ncores Number of threads (OpenMP). Animals (tracks) are simulated in parallel; for a \code{fitLangevin}
 #' object, the likelihood used to reconstruct the fitted model and its standard errors is also evaluated with
-#' \code{ncores} threads. The random numbers are drawn serially from R's generator, in the same order as with one
-#' thread, so for a given seed the simulated tracks do not depend on \code{ncores}. Default:
+#' \code{ncores}, see \code{\link{fitLangevin}}). Default:
 #' \code{getOption("langevinSSM.ncores", 1)}. Ignored if the package was compiled without OpenMP support.
 #'
 #' @details
@@ -447,13 +446,13 @@ simLangevin.fitLangevin <- function(model,
                           cond$smoothGradient, cond$npoints, cond$curweight, cond$zetaScale,
                           obs_dist, barrier_sdf = barrier_sdf, lambda = la$lambda, lambda_mode = la$lambda_mode,
                           grad = .cond_grad(cond), smoothPar = .cond_smoothPar(cond, fit),
-                          barrierOnset = .cond_onset(cond), obs_spec = .cond_obs_spec(cond))
+                          barrierOnset = .cond_onset(cond), obs_spec = .cond_obs_spec(cond), add_order = .cond_add_order(cond))
   } else {
     dat <- build_tmb_data(data, spatialCovs, cond$model, coord, scaleFactor,
                           cond$smoothGradient, cond$npoints, cond$curweight, cond$zetaScale,
                           obs_dist, barrier_sdf = barrier_sdf, lambda = lambda,
                           grad = .cond_grad(cond), smoothPar = .cond_smoothPar(cond, fit),
-                          barrierOnset = .cond_onset(cond), obs_spec = .cond_obs_spec(cond))
+                          barrierOnset = .cond_onset(cond), obs_spec = .cond_obs_spec(cond), add_order = .cond_add_order(cond))
   }
 
   dat <- c(dat, fit$tmb_setup$priors)

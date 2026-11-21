@@ -1188,6 +1188,33 @@ print.hierLangevin <- function(x, ...) {
   as.numeric(barrierOnset)
 }
 
+# Parts of the likelihood.  The negative log-likelihood is the sum over animals of each animal's negative
+# log-likelihood (given the parameters, animals are independent).  Each animal is one part: with OpenMP, TMB tapes
+# the parts in a fixed number of tapes (a power of two, at most four), evaluates up to 'ncores' tapes at the same
+# time and adds them in the order of the parts.  The parts and the tapes depend only on the data, so the value, the
+# derivatives and the fit are the same for any number of threads.  The animal of a row is the column 'animal' (added by formatData(): the id before tracks are split at
+# gaps), or, without it, its track ('id').  Returns the part (0-based) of each row, in order of first appearance.
+.lik_parts <- function(data) {
+  a <- if (!is.null(data$animal)) as.character(data$animal) else as.character(data$id)
+  a[is.na(a)] <- as.character(data$id)[is.na(a)]
+  as.integer(factor(a, levels = unique(a))) - 1L
+}
+
+# Order in which the terms of the likelihood are grouped.  A fit always uses the parts above (1).  Only the
+# diagnostics chooseLambda() and checkRounding() group the same terms differently (2: the time steps alternately in
+# two parts), i.e. add them in another order, to ask whether the optimum is sensitive to rounding.  Internal: set
+# with .with_add_order(), stored in fit$conditions$add_order and reused when the objective of a fit is rebuilt.
+.lssm_state <- new.env(parent = emptyenv())
+.lssm_state$add_order <- 1L
+.add_order <- function() .lssm_state$add_order
+.with_add_order <- function(k, expr) {
+  old <- .lssm_state$add_order
+  .lssm_state$add_order <- as.integer(k)
+  on.exit(.lssm_state$add_order <- old)
+  expr
+}
+.cond_add_order <- function(cond) if (is.null(cond$add_order)) 1L else as.integer(cond$add_order)
+
 # barrierOnset of a fit (fits made before the option existed used the quadratic potential)
 .cond_onset <- function(cond) {
   if (is.null(cond$barrierOnset)) 0 else cond$barrierOnset
@@ -1229,7 +1256,7 @@ print.hierLangevin <- function(x, ...) {
                         cond$zetaScale, obs_dist = cond$obs_dist, barrier_sdf = barrier_sdf,
                         lambda = .lambda_args(cond)$lambda, lambda_mode = .lambda_args(cond)$lambda_mode,
                         grad = .cond_grad(cond), smoothPar = .cond_smoothPar(cond, object),
-                        barrierOnset = .cond_onset(cond), obs_spec = .cond_obs_spec(cond))
+                        barrierOnset = .cond_onset(cond), obs_spec = .cond_obs_spec(cond), add_order = .cond_add_order(cond))
   c(dat, object$tmb_setup$priors)
 }
 

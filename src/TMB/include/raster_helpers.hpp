@@ -434,7 +434,52 @@ inline void barrier_potential_jet(const SplineTable& tab, double x, double y, in
   }
 }
 
+// Thread-safe versions of TMB's PARAMETER_MATRIX and DATA_ARRAY_INDICATOR.  TMB's macros wrap the lookup in
+// PROTECT()/UNPROTECT(1) ("not necessary", only for rchk: the object is an element of the parameter list and is
+// protected through it).  With OpenMP the template is run by several threads at once (one tape per thread), and
+// PROTECT/UNPROTECT change R's global protect stack without a lock: concurrent calls corrupt it ("Warning: stack
+// imbalance in ...", or worse, an object left unprotected).  These versions do the same without touching the
+// protect stack; the other R calls they make are read-only or made thread safe by TMB (toggle_thread_safe_R.hpp).
+#define LSSM_PARAMETER_MATRIX(name)                                              \
+tmbutils::matrix<Type> name(TMB_OBJECTIVE_PTR -> fillShape(                      \
+  asMatrix<Type>(TMB_OBJECTIVE_PTR -> getShape(#name, &Rf_isMatrix)), #name));
+#define LSSM_DATA_ARRAY_INDICATOR(name, obs)                                     \
+data_indicator<tmbutils::array<Type> > name(obs, true);                          \
+if (!Rf_isNull(getListElement(TMB_OBJECTIVE_PTR -> parameters, #name))) {        \
+  SEXP lssm_shape_ = TMB_OBJECTIVE_PTR -> getShape(#name, &Rf_isReal);           \
+  name.fill(TMB_OBJECTIVE_PTR -> fillShape(asVector<Type>(lssm_shape_), #name),  \
+            Rf_getAttrib(lssm_shape_, Rf_install("ord")));                       \
+}
+
 typedef std::shared_ptr<const SplineTable> SplinePtr;
+
+// One copy of each table for all the parts of the objective.  With OpenMP, TMB runs the template once per part
+// (in parallel) to tape that part, and every run builds the tables from the same DATA; a table equal to one that
+// is still in use is replaced by it, so the parts share one table (the atomic operators of every part hold a
+// pointer to it; tables are read only).  Tables no longer in use are dropped from the list.
+inline bool same_table(const SplineTable& a, const SplineTable& b) {
+  return a.nrow == b.nrow && a.ncol == b.ncol && a.nlayer == b.nlayer && a.degree == b.degree &&
+    a.xmin == b.xmin && a.ymax == b.ymax && a.resx == b.resx && a.resy == b.resy && a.clamp == b.clamp &&
+    a.onset == b.onset && a.coef == b.coef && a.neg_cell == b.neg_cell;
+}
+inline SplinePtr share_table(const SplinePtr& tab) {
+  static std::vector<std::weak_ptr<const SplineTable> > cache;
+  SplinePtr out = tab;
+#ifdef _OPENMP
+#pragma omp critical(lssm_share_table)
+#endif
+  {
+    bool found = false;
+    for (size_t i = 0; i < cache.size(); ) {
+      SplinePtr c = cache[i].lock();
+      if (!c) { cache.erase(cache.begin() + i); continue; }
+      if (!found && same_table(*c, *tab)) { out = c; found = true; }
+      i++;
+    }
+    if (!found) cache.push_back(tab);
+  }
+  return out;
+}
 
 // Scalar evaluation of a single partial (reference implementation; used by tests).
 inline double spline_eval(const SplinePtr& tab, int layer, double x, double y, int nx, int ny) {
@@ -813,6 +858,37 @@ Type negative_part(Type d) { return CppAD::CondExpLe(d, Type(0.0), d, Type(0.0))
 inline double negative_part(double d) { return d < 0.0 ? d : 0.0; }
 #else
 inline double negative_part(double d) { return d < 0.0 ? d : 0.0; }
+#endif
+
+#ifndef IS_RCPP_BUILD
+// ---------------------------------------------------------------------------
+// Identity operator y = x (exact), one instance per use: the copy of a parameter used by ONE part of the
+// likelihood.  Each part reads the parameters only through its own copies, so the derivative with respect to
+// a parameter is accumulated within each part, and the parts are then added in the order of the copies on
+// the tape.  That is exactly what TMB does when the parts are separate tapes (sum of the tapes in order), so
+// one tape with all parts and one tape per part give the same numbers (see langevinSSM.hpp).  A dynamic
+// operator has a unique identity, so the tape optimizer never merges the copies of different parts, and it
+// re-creates itself when a derivative tape is recorded (the copies survive to every order).
+struct PartCopyOp : TMBad::global::DynamicOperator<1, 1> {
+  static const bool add_forward_replay_copy = true;
+  template<class T> void forward(TMBad::ForwardArgs<T> &args) { args.y(0) = args.x(0); }
+  template<class T> void reverse(TMBad::ReverseArgs<T> &args) { args.dx(0) += args.dy(0); }
+  const char* op_name() { return "PCOPY"; }
+};
+// Makes the copies (variables only; constants, e.g. mapped parameters, need none).
+struct PartCopier {
+  TMBad::ad_aug operator()(const TMBad::ad_aug& x) const {
+    if (!CppAD::Variable(x)) return x;
+    std::vector<TMBad::ad_aug> in(1, x);
+    return TMBad::global::Complete<PartCopyOp>()(in)[0];
+  }
+  double operator()(double x) const { return x; }
+  template<class T> vector<T> vec(const vector<T>& x) const {
+    vector<T> y(x.size());
+    for (int i = (int) x.size() - 1; i >= 0; i--) y(i) = (*this)(x(i));
+    return y;
+  }
+};
 #endif
 
 } // namespace langevin_raster

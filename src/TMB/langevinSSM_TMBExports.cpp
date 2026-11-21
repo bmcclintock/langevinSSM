@@ -2,6 +2,19 @@
 
 #define TMB_LIB_INIT R_init_langevinSSM_TMBExports
 
+// 64-bit hash codes for TMB's tape optimizer (TMBad's default is 32 bits).  The optimizer merges identical
+// sub-expressions found by their hash codes; with 32 bits, codes collide on large tapes (millions of
+// operations) and a collision can hide a duplicate, so how much gets merged (and therefore the derivatives
+// in the last digits) would depend on the size of the tape.  With 64 bits collisions are practically
+// impossible.
+#define TMBAD_HASH_TYPE unsigned long long
+
+#include <R_ext/Rdynload.h>
+#include <R_ext/Visibility.h>
+// Only the registration routine is exported when the library is compiled with hidden visibility (R's
+// $(CXX_VISIBILITY), see src/Makevars); TMB's entry points are registered by it.
+extern "C" attribute_visible void R_init_langevinSSM_TMBExports(DllInfo *dll);
+
 #include <TMB.hpp>
 #include "langevinSSM.hpp"
 #include "hierLangevin.hpp"

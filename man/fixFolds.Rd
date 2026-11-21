@@ -33,8 +33,8 @@ fold or jump in that segment drops the segment as a whole. Default: 2.}
 
 \item{minObs}{Segments left with fewer observed locations are dropped, see \code{\link{dropFixes}}. Default: 2.}
 
-\item{ncores}{Threads (OpenMP) for the refits and the checks. Default: the value used for \code{fit},
-\code{fit$conditions$ncores}.}
+\item{ncores}{Threads (OpenMP) for the refits and the checks (the result does not depend on it). Default: the
+value used for \code{fit}, \code{fit$conditions$ncores}.}
 
 \item{minSupport}{Smallest probability in the allowed area for the barrier check, passed to \code{\link{checkFit}}.
 Default: 0.01.}
@@ -70,8 +70,9 @@ Removing a few influential, poorly located observations and refitting is the usu
 state-space model of tracking data fails to converge or gives a non-positive-definite Hessian. Starting each refit at the previous estimates is a continuation
 strategy: the optimum moves little when a few observations are removed.
 
-All checks and refits use \code{ncores} threads. Whether the result is the same with 1 and with more
-threads can be checked by refitting with a different \code{ncores}.
+All checks and refits use \code{ncores} threads. The likelihood is taped in one part per animal and the parts are
+always added in the same order (see \code{\link{fitLangevin}}), so the fixes removed and the final fit do not depend
+on \code{ncores}.
 }
 \seealso{
 \code{\link{checkFit}}, \code{\link{dropFixes}}

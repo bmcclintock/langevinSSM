@@ -96,5 +96,7 @@ These methods plot objects associated with the \code{langevinSSM} package using 
 }
 }
 \details{
+For \code{plot.fitLangevin} with \code{log = TRUE}, cells where the UD is below double precision (so that \code{log(UD) = -Inf}) are set to the smallest finite \code{log(UD)} of the plotted cells (for each layer of a dynamic UD), and a warning gives the number of such cells. Masked cells are not affected.
+
 Because \code{getUD} returns a standard \code{\link[terra]{SpatRaster}} object, users are free to bypass \code{plotUD} and visualize the rasters using base \code{plot()}, \code{ggplot2}, or \code{tidyterra} to suit their specific needs.
 }

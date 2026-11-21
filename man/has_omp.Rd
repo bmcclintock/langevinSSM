@@ -34,7 +34,11 @@ The package must be installed from source after setting these flags (CRAN's macO
 OpenMP).
 
 The number of threads is set per call with \code{ncores}, or for the whole session with
-\code{options(langevinSSM.ncores = n)}. It is never larger than the number of processors (\code{nprocs}).
+\code{options(langevinSSM.ncores = n)}. It is never larger than the number of processors (\code{nprocs}). The
+likelihood is evaluated in one part per animal, in a fixed number of tapes (a power of two, at most four) that
+does not depend on \code{ncores}; up to \code{ncores} tapes are evaluated at the same time, and they are always
+added in the same order, so results do not depend on \code{ncores} (see \code{\link{fitLangevin}}); a fit of
+one animal uses one thread.
 \code{\link{residuals.fitLangevin}} parallelises over tracks with separate R processes instead (its own
 \code{ncores} argument), which does not need OpenMP.
 }

@@ -26,6 +26,7 @@
 #' \item{eor}{Error ellipse orientation (in radians)}
 #' \item{x.err}{Standard deviation of the x-coordinate error}
 #' \item{y.err}{Standard deviation of the y-coordinate error}
+#' \item{animal}{Only with \code{max_dt}: the animal of each track segment (the \code{id} before any splitting)}
 #'
 #' @details
 #' \strong{Coordinate Systems and Units:}
@@ -231,6 +232,7 @@ formatData <- function(data, id = "id", date = "date", coord = c("x", "y"), lc =
     out <- out %>%
       dplyr::group_by(id) %>%
       dplyr::mutate(
+        animal = as.character(id),   # the animal, kept when its track is split (one part of the likelihood)
         split_flag = .gap_split(dt, !is.na(x) & !is.na(y), max_dt_num),
         segment = cumsum(split_flag) + 1,
         max_seg = max(segment), # Check if the track splits at all

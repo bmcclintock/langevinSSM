@@ -72,7 +72,8 @@ cAIC <- function(fit, data, spatialCovs, nSims = 200, ncores = getOption("langev
     grad = .cond_grad(fit$conditions),
     smoothPar = .cond_smoothPar(fit$conditions, fit),
     barrierOnset = .cond_onset(fit$conditions),
-    obs_spec = .cond_obs_spec(fit$conditions)
+    obs_spec = .cond_obs_spec(fit$conditions),
+    add_order = .cond_add_order(fit$conditions)
   )
 
   dat_joint <- c(dat_joint, fit$tmb_setup$priors)

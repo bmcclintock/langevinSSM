@@ -144,13 +144,21 @@ Type log_pgh1_upper(Type z, Type lam, Type chi, Type psi)
                                    return m + log(sum) + log(sc);
 }
 
+// Parameters of one part of the likelihood (copies of the model parameters, see PartCopyOp) and their transforms.
+template<class Type>
+struct PartPars {
+  vector<Type> beta, l_tau, l_df, l_k, tau, df, k;
+  Type log_sigma, log_gamma, log_lambda, l_psi, l_psi_maj, l_b_maj, l_b_min, l_rho_o;
+  Type psi, psi_maj, b_maj, b_min, rho_o, sigma_sca, gamma, lambda_w;
+};
+
 template<class Type>
 Type langevinSSM(objective_function<Type>* obj)
 {
   DATA_INTEGER(process_model);      // 0 = overdamped, 1 = underdamped
   DATA_INTEGER(obs_dist);           // any_t + 2 * any_Huber: which tail parameters are used (reporting only)
   DATA_ARRAY(Y);           // Array of observed locations
-  DATA_ARRAY_INDICATOR(keep, Y); // used for TMB oneStepPredict bivariate decomposition
+  LSSM_DATA_ARRAY_INDICATOR(keep, Y); // used for TMB oneStepPredict bivariate decomposition
   DATA_VECTOR(delta_t);          // Time steps
   DATA_IVECTOR(isd);        // indexes observations vs. interpolation points
   DATA_IVECTOR(obs_mod);    // indicates which obs error model to be used
@@ -207,8 +215,8 @@ Type langevinSSM(objective_function<Type>* obj)
   PARAMETER(log_gamma);  // Log friction coefficient, only used if model=1
   PARAMETER(log_lambda); // Log barrier strength (working scale), only used if lambda_mode=2
 
-  PARAMETER_MATRIX(mu);        // Locations [2 x timeSteps]
-  PARAMETER_MATRIX(vel);        // Velocity innovations [2 x timeSteps], only used if model=1
+  LSSM_PARAMETER_MATRIX(mu);       // Locations [2 x timeSteps]
+  LSSM_PARAMETER_MATRIX(vel);       // Velocity innovations [2 x timeSteps], only used if model=1
 
   // OBSERVATION PARAMETERS
   // for KF OBS MODEL
@@ -281,6 +289,7 @@ Type langevinSSM(objective_function<Type>* obj)
   DATA_VECTOR(prior_mean_vel_val);
   DATA_VECTOR(prior_sd_vel_val);
 
+  // (reported values; the likelihood uses the copies of each part, below)
   Type psi = exp(l_psi);
   Type psi_maj = exp(l_psi_maj);
   Type b_maj = exp(l_b_maj);
@@ -290,13 +299,77 @@ Type langevinSSM(objective_function<Type>* obj)
   vector<Type> df = exp(l_df);
   vector<Type> k = exp(l_k);
 
-  // Negative log-likelihood.  parallel_accumulator<Type> behaves exactly like 'Type nll = 0' in a
-  // serial build.  When the package is compiled with OpenMP and fitLangevin(ncores > 1) sets
-  // TMB::openmp(ncores), TMB tapes the objective in ncores parts: every '+=' / '-=' on nll is assigned
-  // to one part (round robin), and the parts are evaluated in parallel and summed.  Each time step of
-  // the process model and each observation therefore adds its total contribution with a single
-  // '+=' (via the local nll_t), so that the force computed for a step is taped in one part only.
-  parallel_accumulator<Type> nll(obj);
+  // Negative log-likelihood: the sum over animals of each animal's negative log-likelihood (process model
+  // and observations of all its tracks).  Each animal is one PART of the objective.  With OpenMP, TMB tapes
+  // every part separately and evaluates the parts in parallel (as many at a time as there are threads), then
+  // adds them in the order of the parts; without OpenMP the parts are added in the same order in one tape.
+  // The parts are defined by the data (the animals), never by the number of threads, and each part is
+  // the same sum in the same order whichever thread evaluates it, so the value, the derivatives and
+  // therefore the fit are identical for any number of threads.  A part only tapes its own animal: the work
+  // of the other animals is skipped (not computed and discarded).
+  // One tape or one tape per part give the same numbers because every part reads the parameters through its
+  // own copies (PartCopyOp, exact identity): the derivative with respect to a parameter is then summed within
+  // each part first, and the parts' sums are added in the order of the parts, in one tape (the copies are
+  // made in reverse order, the reverse sweep visits the copy of part 0 first) as across tapes.  The latent
+  // states belong to one part each.
+  //   part      : part (0-based) of each time step (its animal), set by build_tmb_data(); priors go to part 0.
+  //   alt_order : 1 = diagnostic (checkRounding, chooseLambda): the same terms grouped differently (time steps
+  //               alternately in two parts), i.e. added in another order, to see whether the optimum is
+  //               sensitive to rounding.  0 for every fit.
+  DATA_IVECTOR(part);
+  DATA_INTEGER(alt_order);
+  int n_parts = 1;
+  if (alt_order == 1) n_parts = 2;
+  else for (int i = 0; i < part.size(); i++) n_parts = std::max(n_parts, part(i) + 1);
+  vector<Type> part_nll(n_parts);
+  part_nll.setZero();
+  int timeSteps = delta_t.size();
+  vector<int> pt(timeSteps);                        // part of each time step
+  for (int i = 0; i < timeSteps; i++) pt(i) = alt_order == 1 ? i % 2 : part(i);
+  // sel: the group of parts taped here; -1 = all parts (one tape: serial build, or the ADREPORT tape); -2 =
+  // none (TMB only counts the tapes, or an empty tape).  TMB's automatic parallelization is never used (see
+  // .set_tmb_threads()).
+  std::vector<int> grp(n_parts, 0);                 // group (tape) of each part
+  int sel = -1;
+#ifdef _OPENMP
+  // Tapes: the parts are split into a fixed number of contiguous groups (at most 4), each group in its own
+  // tape, and the groups are chosen to minimise the largest group (bisection on the bound; greedy filling is
+  // optimal for a given bound).  TMB's cost of a tape includes a pass over the whole parameter vector (latent
+  // states included), so one tape per part would cost more and gain nothing.  The grouping does NOT depend on
+  // the number of threads: the tapes are the same whatever it is, so the value and the derivatives are the
+  // same (TMB adds the tapes in order, and each tape adds its parts in the order of the parts).  Only the
+  // number of tapes is padded to a multiple of the number of threads with empty tapes (they add exact
+  // zeros): TMB evaluates the tapes with a static OpenMP schedule, and every tape starts with a
+  // synchronisation of all threads (Ts_GetRNGstate() in the objective_function constructor has an omp
+  // barrier), so every thread must tape the same number of tapes, otherwise the threads wait for each other
+  // forever.  With one thread the tapes are simply built one after the other.
+  int n_groups = 1;                                  // a power of two, at most 4: the tapes then divide
+  if (n_parts >= 4) n_groups = 4;                    // evenly among 1, 2 or 4 threads (no empty tapes)
+  else if (n_parts >= 2) n_groups = 2;
+  int n_threads = std::max(1, config.nthreads);
+  std::vector<long> size(n_parts, 0);
+  for (int i = 0; i < timeSteps; i++) size[pt(i)]++;
+  long lo = 0, hi = 0;
+  for (int p = 0; p < n_parts; p++) { lo = std::max(lo, size[p]); hi += size[p]; }
+  lo--;   // infeasible bound (lo < the largest part)
+  auto n_groups_of = [&](long L, std::vector<int>* grp) {
+    int g = 0; long c = 0;
+    for (int p = 0; p < n_parts; p++) {
+      if (p > 0 && c + size[p] > L) { g++; c = 0; }
+      if (grp) (*grp)[p] = g;
+      c += size[p];
+    }
+    return g + 1;
+  };
+  while (hi - lo > 1) { long L = lo + (hi - lo) / 2; if (n_groups_of(L, NULL) <= n_groups) hi = L; else lo = L; }
+  n_groups_of(hi, &grp);
+  obj->max_parallel_regions = ((n_groups + n_threads - 1) / n_threads) * n_threads;
+  if (!config.autopar && obj->current_parallel_region >= 0 && obj->selected_parallel_region >= 0) {
+    sel = -2;
+    if (!obj->parallel_ignore_statements) sel = obj->selected_parallel_region;
+  }
+#endif
+#define LSSM_IN(p) (sel == -1 || (sel >= 0 && grp[p] == sel))   // is part p taped here?
 
   // Create map of unique IDs to track lengths
   int curr_id = ID(0);
@@ -304,8 +377,6 @@ Type langevinSSM(objective_function<Type>* obj)
   vector<int> track_starts(1);
   vector<int> track_lengths(1);
   track_starts(0) = 0;
-
-  int timeSteps = delta_t.size();
 
   // Find track starts and lengths
   for(int i = 1; i < timeSteps; i++) {
@@ -321,15 +392,45 @@ Type langevinSSM(objective_function<Type>* obj)
   // Add length of last track
   track_lengths(track_lengths.size()-1) = timeSteps - track_start;
 
-  // Transform parameters
+  // Transform parameters (reported values)
   Type sigma = exp(log_sigma + log(scale_factor));   // Original scale
   Type sigma_sca = exp(log_sigma);
   Type gamma = exp(log_gamma);
 
+  // Parameters of each part: copies (in reverse order of the parts, see above), then the transforms.
+  std::vector<PartPars<Type> > P(n_parts);
+  for (int p = n_parts - 1; p >= 0; p--) {
+    if (!LSSM_IN(p)) continue;
+    langevin_raster::PartCopier cp;
+    PartPars<Type>& q = P[p];
+    q.beta = cp.vec(beta); q.log_sigma = cp(log_sigma); q.log_gamma = cp(log_gamma); q.log_lambda = cp(log_lambda);
+    q.l_psi = cp(l_psi); q.l_psi_maj = cp(l_psi_maj); q.l_b_maj = cp(l_b_maj); q.l_b_min = cp(l_b_min);
+    q.l_tau = cp.vec(l_tau); q.l_rho_o = cp(l_rho_o); q.l_df = cp.vec(l_df); q.l_k = cp.vec(l_k);
+  }
+  for (int p = 0; p < n_parts; p++) {
+    if (!LSSM_IN(p)) continue;
+    PartPars<Type>& q = P[p];
+    q.psi = exp(q.l_psi);
+    q.psi_maj = exp(q.l_psi_maj);
+    q.b_maj = exp(q.l_b_maj);
+    q.b_min = exp(q.l_b_min);
+    q.tau = exp(q.l_tau);
+    q.rho_o = Type(2.0) / (Type(1.0) + exp(-q.l_rho_o)) - Type(1.0);
+    q.df = exp(q.l_df);
+    q.k = exp(q.l_k);
+    q.sigma_sca = exp(q.log_sigma);
+    q.gamma = exp(q.log_gamma);
+    q.lambda_w = barrier_penalty;
+    if (lambda_mode == 1) q.lambda_w = lambda_stability_limit(q.sigma_sca, q.gamma, median_dt, process_model);
+    else if (lambda_mode == 2) q.lambda_w = exp(q.log_lambda);
+  }
+
   // Spline representations of the covariate stack and barrier distance (built from DATA once
   // per template evaluation; evaluation is an atomic operator, so the raster cell is chosen
   // from the current location at every tape evaluation).
-  langevin_raster::SplinePtr cov_spline = build_cov_spline(raster_vals, raster_resolution, raster_extent, spline_degree);
+  // The tables are shared by the parts (one copy in memory, see share_table()); not needed when TMB only counts parts.
+  langevin_raster::SplinePtr cov_spline;
+  if (sel != -2) cov_spline = langevin_raster::share_table(build_cov_spline(raster_vals, raster_resolution, raster_extent, spline_degree));
   // Barrier strength.  lambda is a parameter of the drift (it enters only through the force
   // -lambda * min(d,0) * grad d), not an additive penalty on the objective.
   // Working scale (coordinates / scale_factor): lambda_w = lambda * scale_factor^2.  log_lambda and
@@ -344,7 +445,8 @@ Type langevinSSM(objective_function<Type>* obj)
   Type lambda = lambda_w / (scale_factor * scale_factor);   // natural scale (reported)
 
   langevin_raster::SplinePtr barrier_spline;
-  if (barrier_penalty > Type(0.0) || lambda_mode > 0) barrier_spline = build_barrier_spline(barrier_dist, raster_resolution, raster_extent, spline_degree, asDouble(barrier_onset));
+  if (sel != -2 && (barrier_penalty > Type(0.0) || lambda_mode > 0))
+    barrier_spline = langevin_raster::share_table(build_barrier_spline(barrier_dist, raster_resolution, raster_extent, spline_degree, asDouble(barrier_onset)));
 
   std::vector<int> f_lay, f_ci; std::vector<double> f_wl;   // per-step covariate layers / time weights
 
@@ -353,12 +455,11 @@ Type langevinSSM(objective_function<Type>* obj)
     int start_idx = track_starts(id);
     int track_length = track_lengths(id);
 
-    Type s2 = pow(sigma_sca, Type(2.0));
-
     // Add prior on initial velocities for underdamped model only
-    if(process_model == 1) {
+    if(process_model == 1 && LSSM_IN(pt(start_idx))) {
+      const PartPars<Type>& q = P[pt(start_idx)];
       for(int i = 0; i < 2; i++) {
-        nll -= dnorm(vel(i,start_idx), Type(0.0), sigma_sca / sqrt(Type(2.0) * gamma), true);
+        part_nll(pt(start_idx)) -= dnorm(vel(i,start_idx), Type(0.0), q.sigma_sca / sqrt(Type(2.0) * q.gamma), true);
       }
     }
 
@@ -368,6 +469,12 @@ Type langevinSSM(objective_function<Type>* obj)
       Type dt_step = delta_t(idx+1);
 
       if(skip_step(idx+1) == 1) continue;
+      if(!LSSM_IN(pt(idx+1))) continue;   // step of another part: not taped here
+      const PartPars<Type>& q = P[pt(idx+1)];   // parameters of the step's part
+      const Type& sigma_sca = q.sigma_sca;
+      const Type& gamma = q.gamma;
+      const vector<Type>& beta = q.beta;
+      Type s2 = pow(sigma_sca, Type(2.0));
 
       Type nll_t = Type(0.0);   // contribution of this step (added to nll once, below)
 
@@ -381,7 +488,7 @@ Type langevinSSM(objective_function<Type>* obj)
       // evaluated by one fused operator per point (PotentialJetOp): its outputs are the partials of
       // Phi itself rather than of every covariate layer, so the force costs the same number of taped
       // operations whatever the number of covariates.
-      Type lambda_t = lambda_w;
+      Type lambda_t = q.lambda_w;
       if (lambda_mode == 1) lambda_t = lambda_stability_limit(sigma_sca, gamma, dt_step, process_model);
       langevin_raster::SplinePtr bar_t;
       if (barrier_spline && asDouble(lambda_t) > 0.0) bar_t = barrier_spline;
@@ -452,17 +559,30 @@ Type langevinSSM(objective_function<Type>* obj)
         nll_t -= (dnorm(mu(0,idx+1), Ex, sd, true) +
           dnorm(mu(1,idx+1), Ey, sd, true));
       }
-      nll += nll_t;
+      part_nll(pt(idx+1)) += nll_t;
     }
   }
 
-  // PRIOR PENALIZATION
+  // PRIOR PENALIZATION (priors on the parameters: part 0; on mu / vel: the part of their time step)
+  if (LSSM_IN(0)) {
+  const vector<Type>& beta = P[0].beta;
+  const Type& log_sigma = P[0].log_sigma;
+  const Type& log_gamma = P[0].log_gamma;
+  const Type& log_lambda = P[0].log_lambda;
+  const Type& l_psi = P[0].l_psi;
+  const Type& l_psi_maj = P[0].l_psi_maj;
+  const Type& l_b_maj = P[0].l_b_maj;
+  const Type& l_b_min = P[0].l_b_min;
+  const vector<Type>& l_tau = P[0].l_tau;
+  const Type& l_rho_o = P[0].l_rho_o;
+  const vector<Type>& l_df = P[0].l_df;
+  const vector<Type>& l_k = P[0].l_k;
 
   // beta
   if (has_prior_beta == 1) {
     for(int i=0; i<beta.size(); i++){
       if(!R_IsNA(asDouble(prior_mean_beta(i)))) {
-        nll -= dnorm(beta(i), prior_mean_beta(i), prior_sd_beta(i), true);
+        part_nll(0) -= dnorm(beta(i), prior_mean_beta(i), prior_sd_beta(i), true);
       }
     }
   }
@@ -471,14 +591,14 @@ Type langevinSSM(objective_function<Type>* obj)
   if (has_prior_log_sigma == 1) {
     if(!R_IsNA(asDouble(prior_mean_log_sigma(0)))) {
       Type log_sigma_user = log_sigma + log(scale_factor);
-      nll -= dnorm(log_sigma_user, prior_mean_log_sigma(0), prior_sd_log_sigma(0), true);
+      part_nll(0) -= dnorm(log_sigma_user, prior_mean_log_sigma(0), prior_sd_log_sigma(0), true);
     }
   }
 
   // log_gamma
   if (has_prior_log_gamma == 1 && process_model == 1) {
     if(!R_IsNA(asDouble(prior_mean_log_gamma(0)))) {
-      nll -= dnorm(log_gamma, prior_mean_log_gamma(0), prior_sd_log_gamma(0), true);
+      part_nll(0) -= dnorm(log_gamma, prior_mean_log_gamma(0), prior_sd_log_gamma(0), true);
     }
   }
 
@@ -487,31 +607,31 @@ Type langevinSSM(objective_function<Type>* obj)
   if (has_prior_log_lambda == 1 && lambda_mode == 2) {
     if(!R_IsNA(asDouble(prior_mean_log_lambda(0)))) {
       Type log_lambda_user = log_lambda - Type(2.0) * log(scale_factor);
-      nll -= dnorm(log_lambda_user, prior_mean_log_lambda(0), prior_sd_log_lambda(0), true);
+      part_nll(0) -= dnorm(log_lambda_user, prior_mean_log_lambda(0), prior_sd_log_lambda(0), true);
     }
   }
 
   if (has_prior_l_psi == 1) {
     if(!R_IsNA(asDouble(prior_mean_l_psi(0)))) {
-      nll -= dnorm(l_psi, prior_mean_l_psi(0), prior_sd_l_psi(0), true);
+      part_nll(0) -= dnorm(l_psi, prior_mean_l_psi(0), prior_sd_l_psi(0), true);
     }
   }
 
   // l_tau
   if (has_prior_l_psi_maj == 1) {
-    if(!R_IsNA(asDouble(prior_mean_l_psi_maj(0)))) nll -= dnorm(l_psi_maj, prior_mean_l_psi_maj(0), prior_sd_l_psi_maj(0), true);
+    if(!R_IsNA(asDouble(prior_mean_l_psi_maj(0)))) part_nll(0) -= dnorm(l_psi_maj, prior_mean_l_psi_maj(0), prior_sd_l_psi_maj(0), true);
   }
   if (has_prior_l_b_maj == 1) {
-    if(!R_IsNA(asDouble(prior_mean_l_b_maj(0)))) nll -= dnorm(l_b_maj, prior_mean_l_b_maj(0), prior_sd_l_b_maj(0), true);
+    if(!R_IsNA(asDouble(prior_mean_l_b_maj(0)))) part_nll(0) -= dnorm(l_b_maj, prior_mean_l_b_maj(0), prior_sd_l_b_maj(0), true);
   }
   if (has_prior_l_b_min == 1) {
-    if(!R_IsNA(asDouble(prior_mean_l_b_min(0)))) nll -= dnorm(l_b_min, prior_mean_l_b_min(0), prior_sd_l_b_min(0), true);
+    if(!R_IsNA(asDouble(prior_mean_l_b_min(0)))) part_nll(0) -= dnorm(l_b_min, prior_mean_l_b_min(0), prior_sd_l_b_min(0), true);
   }
 
   if (has_prior_l_tau == 1) {
     for(int i=0; i<l_tau.size(); i++){
       if(!R_IsNA(asDouble(prior_mean_l_tau(i)))) {
-        nll -= dnorm(l_tau(i), prior_mean_l_tau(i), prior_sd_l_tau(i), true);
+        part_nll(0) -= dnorm(l_tau(i), prior_mean_l_tau(i), prior_sd_l_tau(i), true);
       }
     }
   }
@@ -519,22 +639,23 @@ Type langevinSSM(objective_function<Type>* obj)
   // l_rho_o
   if (has_prior_l_rho_o == 1) {
     if(!R_IsNA(asDouble(prior_mean_l_rho_o(0)))) {
-      nll -= dnorm(l_rho_o, prior_mean_l_rho_o(0), prior_sd_l_rho_o(0), true);
+      part_nll(0) -= dnorm(l_rho_o, prior_mean_l_rho_o(0), prior_sd_l_rho_o(0), true);
     }
   }
 
   // l_df
   if (has_prior_l_df == 1) {
     for(int i=0; i<l_df.size(); i++){
-      if(!R_IsNA(asDouble(prior_mean_l_df(i)))) nll -= dnorm(l_df(i), prior_mean_l_df(i), prior_sd_l_df(i), true);
+      if(!R_IsNA(asDouble(prior_mean_l_df(i)))) part_nll(0) -= dnorm(l_df(i), prior_mean_l_df(i), prior_sd_l_df(i), true);
     }
   }
 
   // l_k
   if (has_prior_l_k == 1) {
     for(int i=0; i<l_k.size(); i++){
-      if(!R_IsNA(asDouble(prior_mean_l_k(i)))) nll -= dnorm(l_k(i), prior_mean_l_k(i), prior_sd_l_k(i), true);
+      if(!R_IsNA(asDouble(prior_mean_l_k(i)))) part_nll(0) -= dnorm(l_k(i), prior_mean_l_k(i), prior_sd_l_k(i), true);
     }
+  }
   }
 
   // mu
@@ -544,7 +665,7 @@ Type langevinSSM(objective_function<Type>* obj)
       int i = idx % 2; // Row: 0 for x, 1 for y
       int j = idx / 2; // Column (time step)
       Type mu_user = mu(i,j) * scale_factor;
-      nll -= dnorm(mu_user, prior_mean_mu_val(k), prior_sd_mu_val(k), true);
+      if (LSSM_IN(pt(j))) part_nll(pt(j)) -= dnorm(mu_user, prior_mean_mu_val(k), prior_sd_mu_val(k), true);
     }
   }
 
@@ -555,13 +676,22 @@ Type langevinSSM(objective_function<Type>* obj)
       int i = idx % 2;
       int j = idx / 2;
       Type vel_user = vel(i,j) * scale_factor;
-      nll -= dnorm(vel_user, prior_mean_vel_val(k), prior_sd_vel_val(k), true);
+      if (LSSM_IN(pt(j))) part_nll(pt(j)) -= dnorm(vel_user, prior_mean_vel_val(k), prior_sd_vel_val(k), true);
     }
   }
 
   // OBSERVATION MODEL
   for(int i = 0; i < timeSteps; ++i) {
-    if(isd(i) == 1) {
+    if(isd(i) == 1 && LSSM_IN(pt(i))) {
+      const PartPars<Type>& q = P[pt(i)];   // parameters of the observation's part
+      const vector<Type>& tau = q.tau;
+      const Type& rho_o = q.rho_o;
+      const Type& psi = q.psi;
+      const Type& psi_maj = q.psi_maj;
+      const Type& b_maj = q.b_maj;
+      const Type& b_min = q.b_min;
+      const vector<Type>& df = q.df;
+      const vector<Type>& k = q.k;
       Type nll_i = Type(0.0);   // contribution of this observation (added to nll once, below)
       matrix<Type> cov_obs(2, 2);
       cov_obs.setZero();
@@ -719,7 +849,7 @@ Type langevinSSM(objective_function<Type>* obj)
           }
         }
       }
-      nll += nll_i;
+      part_nll(pt(i)) += nll_i;
     }
   }
 
@@ -756,6 +886,10 @@ Type langevinSSM(objective_function<Type>* obj)
   REPORT(mu);
   if(process_model == 1) REPORT(vel);
 
+  // Sum of the parts, in the order of the parts (TMB adds the tapes of the parts in the same order).
+  Type nll = Type(0.0);
+  for (int p = 0; p < n_parts; p++) if (LSSM_IN(p)) nll += part_nll(p);
+#undef LSSM_IN
   return nll;
 }
 

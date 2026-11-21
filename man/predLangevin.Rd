@@ -19,8 +19,7 @@ predLangevin(
 
 \item{spatialCovs}{List of named \code{\link[terra]{SpatRaster-class}} objects containing the spatial covariates. Must be the exact same list used to fit the model.}
 
-\item{ncores}{Number of threads (OpenMP) used to evaluate the likelihood. See \code{\link{fitLangevin}}. Default:
-\code{getOption("langevinSSM.ncores", 1)}.}
+\item{ncores}{Number of threads (OpenMP) used to evaluate the likelihood. See \code{\link{fitLangevin}}. Default: \code{getOption("langevinSSM.ncores", 1)}.}
 
 \item{...}{Additional arguments passed to \code{\link{fitLangevin}}, e.g., \code{calcSE} to toggle standard error calculation, \code{inner.control} to govern the TMB optimizer, \code{par} to supply custom starting values for the locations (\code{par$mu}) and/or velocities (\code{par$vel}), or \code{map} to supply fixed values for the locations (\code{map$mu}) and/or velocities (\code{map$vel}).}
 }

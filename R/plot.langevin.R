@@ -25,6 +25,7 @@
 #'   There is one set of plots per combination of the \code{by} variables other than \code{id}. If \code{by} includes \code{"id"}, each track is drawn as a separate line on the same plot (Q-Q plots against the identity line with a pointwise 95\% band, and ACFs, for the median track size); use \code{tracks} to choose the tracks. Levels not assigned to a group are plotted separately. Variables are taken from the \code{resLangevin} object (\code{id}, \code{date}) or, failing that, from \code{data}; an error is returned if a variable is in neither. Within a group, the ACF is computed over that group's residuals in time order, so its lags count observations of the group, not of the track. Default: \code{NULL}.
 #' @param maskRast \code{\link[terra]{SpatRaster-class}} object for areas to be masked out (set to \code{0}) before plotting the UD. Default: \code{NULL} (no mask).
 #' @param ... Additional arguments passed to internal plotting methods.
+#' @details For \code{plot.fitLangevin} with \code{log = TRUE}, cells where the UD is below double precision (so that \code{log(UD) = -Inf}) are set to the smallest finite \code{log(UD)} of the plotted cells (for each layer of a dynamic UD), and a warning gives the number of such cells. Masked cells are not affected.
 #'
 #' @return A \code{\link[ggplot2]{ggplot}} object, or a list of \code{ggplot} objects depending on the input type and \code{compact} or \code{tracks} argument. For \code{plot.resLangevin} with \code{by}, a named list (one element per combination of the \code{by} variables other than \code{id}, named by their values joined with \code{"."}) of lists of plots, with attribute \code{"groups"}: a data frame of the combinations, their number of rows and (if \code{by} includes \code{id}) of tracks. With \code{by = "id"} alone, a single list of plots.
 #'
@@ -130,7 +131,7 @@ plot.fitLangevin <- function(x, spatialCovs, log = TRUE, extent = NULL, normaliz
       compact = compact, title_text = title_text, fill_label = fill_label,
       track_colors = track_colors,
       track_lines = track_lines,
-      maskRast = maskRast, ...
+      maskRast = maskRast, finiteFill = log, ...
     )
   }
 
@@ -937,7 +938,21 @@ plotUD <- function(x, log = TRUE, extent = NULL, time = NULL, ...) {
 }
 
 # --- Internal Helper for Plotting Engine ---
-.build_langevin_plot <- function(track_df, pid, raster_obj, user_extent = NULL, time = NULL, compact = TRUE, title_text = "", fill_label = "", track_colors = NULL, track_lines = NULL, maskRast = NULL, ...) {
+# set the non-finite cells of each layer (e.g. log(UD) = -Inf where the UD is below double precision) to the
+# smallest finite value of that layer, with a warning. Missing (NA) cells, e.g. masked cells, stay missing
+.fill_nonfinite <- function(r, what = "log(UD)") {
+  inf <- is.infinite(r)
+  n_inf <- terra::global(inf, "sum", na.rm = TRUE)$sum
+  if (!any(n_inf > 0, na.rm = TRUE)) return(r)
+  min_fin <- terra::global(terra::ifel(inf, NA, r), "min", na.rm = TRUE)$min
+  for (k in which(n_inf > 0 & is.finite(min_fin))) r[[k]] <- terra::ifel(inf[[k]], min_fin[k], r[[k]])
+  warning(sprintf("%d plotted cell(s) with non-finite %s (UD below double precision) set to the smallest finite value%s.",
+                  sum(n_inf), what, if (terra::nlyr(r) > 1) " of each layer" else sprintf(" (%.4g)", min_fin[1])),
+          call. = FALSE)
+  r
+}
+
+.build_langevin_plot <- function(track_df, pid, raster_obj, user_extent = NULL, time = NULL, compact = TRUE, title_text = "", fill_label = "", track_colors = NULL, track_lines = NULL, maskRast = NULL, finiteFill = FALSE, ...) {
 
   trk_sub <- NULL
   if (!is.null(track_df)) {
@@ -988,6 +1003,9 @@ plotUD <- function(x, log = TRUE, extent = NULL, time = NULL, ...) {
       raster_obj <- terra::ifel(maskRast <= 0, NA, raster_obj)
     }
   }
+
+  # after cropping and masking, so the smallest finite value is that of the plotted cells
+  if (finiteFill) raster_obj <- .fill_nonfinite(raster_obj)
 
   p <- plotRaster(raster_obj, legend.title = fill_label, extent = crop_ext, time = time, ...)
 

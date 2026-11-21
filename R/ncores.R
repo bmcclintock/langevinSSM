@@ -1,7 +1,8 @@
 # --- OpenMP / multi-threading helpers ---
 #
 # langevinSSM can use several threads (OpenMP) in fitLangevin(), predLangevin(), simLangevin() and cAIC() via their
-# 'ncores' argument.  The default is getOption("langevinSSM.ncores", 1), i.e. a single thread unless the user
+# 'ncores' argument.  The likelihood is split into one part per animal and the parts are evaluated in parallel; the
+# split is defined by the data, not by 'ncores', so results are identical for any 'ncores'.  The default is getOption("langevinSSM.ncores", 1), i.e. a single thread unless the user
 # asks for more.  The package has two compiled parts, which are checked separately because they can, in principle,
 # be built with different flags:
 #   * the TMB library 'langevinSSM_TMBExports' (likelihood: fitLangevin, predLangevin, cAIC, simLangevin.fitLangevin)
@@ -46,11 +47,11 @@
 }
 
 # Set the number of threads of the TMB library and return the previous setting (to be restored with
-# .restore_tmb_threads(), typically via on.exit()).  Must be called before TMB::MakeADFun: the objective is taped in
-# 'ncores' parts (one per thread) when the object is created, and evaluated with that many threads.  (An object taped
-# in several parts remains valid when the number of threads is changed afterwards; it is then evaluated with the new
-# number of threads.)  TMB's automatic parallelization ('autopar') is not used, so the split is the one defined by
-# the parallel_accumulator in the template.  Returns NULL if the TMB library has no OpenMP support.
+# .restore_tmb_threads(), typically via on.exit()).  The objective is taped in one part per animal (see .lik_parts()),
+# in a fixed number of tapes (a power of two, at most four) that does not depend on the number of threads; the threads
+# only decide how many tapes are evaluated at the same time.  The tapes are always the same and added in the same
+# order, so the result does not depend on the number of threads.  TMB's automatic parallelization ('autopar') is not
+# used: it splits the tape by thread, so its result would depend on the number of threads.  Returns NULL if the TMB library has no OpenMP support.
 .set_tmb_threads <- function(ncores) {
   if (!.tmb_has_openmp()) return(NULL)
   old <- TMB::openmp(DLL = .tmb_dll)
@@ -85,7 +86,11 @@
 #' OpenMP).
 #'
 #' The number of threads is set per call with \code{ncores}, or for the whole session with
-#' \code{options(langevinSSM.ncores = n)}. It is never larger than the number of processors (\code{nprocs}).
+#' \code{options(langevinSSM.ncores = n)}. It is never larger than the number of processors (\code{nprocs}). The
+#' likelihood is evaluated in one part per animal, in a fixed number of tapes (a power of two, at most four) that
+#' does not depend on \code{ncores}; up to \code{ncores} tapes are evaluated at the same time, and they are always
+#' added in the same order, so results do not depend on \code{ncores} (see \code{\link{fitLangevin}}); a fit of
+#' one animal uses one thread.
 #' \code{\link{residuals.fitLangevin}} parallelises over tracks with separate R processes instead (its own
 #' \code{ncores} argument), which does not need OpenMP.
 #'

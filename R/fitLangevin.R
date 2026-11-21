@@ -1,4 +1,4 @@
-build_tmb_data <- function(data, spatialCovs, model, coord, scaleFactor, smoothGradient, npoints, curweight, zetaScale, obs_dist, barrier_sdf = NULL, lambda = NULL, lambda_mode = 0L, grad = "quintic", smoothPar = NULL, barrierOnset = 0, obs_spec = NULL) {
+build_tmb_data <- function(data, spatialCovs, model, coord, scaleFactor, smoothGradient, npoints, curweight, zetaScale, obs_dist, barrier_sdf = NULL, lambda = NULL, lambda_mode = 0L, grad = "quintic", smoothPar = NULL, barrierOnset = 0, obs_spec = NULL, add_order = .add_order()) {
   if (!is.null(barrier_sdf)) {
     barrier_dist_mat <- terra::as.matrix(barrier_sdf, wide = TRUE) / scaleFactor
     # lambda is on the natural scale; the template works in coordinates / scaleFactor (lambda * scaleFactor^2)
@@ -54,6 +54,9 @@ build_tmb_data <- function(data, spatialCovs, model, coord, scaleFactor, smoothG
   pos_dt <- dat$delta_t[dat$delta_t > 1.e-6]
   dat$median_dt <- if (length(pos_dt)) stats::median(pos_dt) else 1
   dat$spline_degree <- .grad_degree(grad)
+  # parts of the likelihood: one per animal (see .lik_parts()); add_order 2 = the diagnostic order (see .add_order())
+  dat$part <- .lik_parts(data)
+  dat$alt_order <- as.integer(add_order == 2L)
   # distribution of each observation, observation groups (tau, df, k) and error ellipse power law
   dat <- c(dat, .obs_spec_data(obs_spec, data, coord, scaleFactor, obs_dist))
   dat <- c(dat, raster_data)
@@ -247,13 +250,15 @@ extract_tmb_estimates <- function(fit, obj, sdreport_out, re, map, data, scaleFa
 #' @param foldGuard Logical (or a positive number). If \code{TRUE}, the outer optimizer rejects any point at which the inner Hessian (of the latent path) is not positive definite with margin \code{1e-3} (or the number given). Near such points (``folds'', see \code{\link{checkFit}}) the Laplace approximation breaks down and the optimizer is otherwise drawn towards them. Rejected points are returned to the optimizer as non-finite, so the line search shortens the step (with \code{optMethod = "nloptr"}, the gradient at a rejected point is returned as 0, without redoing the inner optimization there). The optimizer restarts from the best point after an error, a false convergence (\code{nlminb}) or a negative NLopt status, within \code{iter.max} iterations (\code{nlminb}) or \code{maxeval} evaluations (\code{nloptr}) in total. The Laplace approximation requires a positive definite inner Hessian. Costs one sparse Cholesky factorization per evaluation (small compared with the inner optimization). Default: \code{FALSE}.
 #' @param check Logical. Run \code{\link{checkFit}} (with the same \code{ncores}) after fitting and store the result in \code{fit$check}; its report is printed as a message (\code{suppressMessages} silences it; \code{print(fit$check)} shows it again) and a short warning names any potential problem. Default: \code{FALSE}.
 #' @param ncores Number of threads (OpenMP) used to evaluate the likelihood and its derivatives. The likelihood is
-#' split into \code{ncores} parts (sums over time steps and observations) that are evaluated in parallel. Default:
+#' the sum over animals of each animal's likelihood; it is taped in one part per animal (all the tracks of an
+#' animal, see \code{\link{formatData}}), in a fixed number of tapes (a power of two, at most four) that does not
+#' depend on \code{ncores}, and up to \code{ncores} tapes are evaluated at the same time. The tapes are defined
+#' by the data and always added in the same order, so the result is identical for any \code{ncores} (and for
+#' repeated runs); \code{ncores} only changes the time. The speed-up is limited by the number of
+#' animals and by the largest animal; a fit of one animal uses one thread. Default:
 #' \code{getOption("langevinSSM.ncores", 1)}, i.e. a single thread unless set by the user, e.g. with
 #' \code{options(langevinSSM.ncores = 4)}. Values larger than the number of available processors are reduced to it.
-#' If the package was compiled without OpenMP support (e.g. on platforms where the compiler has none),
-#' \code{ncores} is ignored. Results agree with \code{ncores = 1} up to floating-point rounding (the order of
-#' summation differs).
-#'
+#' If the package was compiled without OpenMP support, \code{ncores} is ignored (see \code{\link{has_omp}}).
 #' @return \code{fitLangevin} object, i.e., a list of:
 #' \item{par}{See \code{\link[stats]{nlminb}} or \code{\link[nloptr]{nloptr}}}
 #' \item{objective}{See \code{\link[stats]{nlminb}} or \code{\link[nloptr]{nloptr}}}
@@ -507,7 +512,9 @@ fitLangevin <- function(data, model = c("underdamped","overdamped"), obs_dist = 
 
   message("   Constructing objective function...")
 
-  # Multi-threading (OpenMP): the likelihood is taped in 'ncores' parts that are evaluated in parallel
+  # Multi-threading (OpenMP): the likelihood is taped in one part per animal, in a fixed number of tapes that does not
+  # depend on 'ncores', and 'ncores' tapes are evaluated at the same time.  The tapes are defined by the data, not by
+  # 'ncores', so the fit is the same for any 'ncores'.
   ncores <- .check_ncores(ncores)
   old_threads <- .set_tmb_threads(ncores)
   on.exit(.restore_tmb_threads(old_threads), add = TRUE)
@@ -666,7 +673,7 @@ fitLangevin <- function(data, model = c("underdamped","overdamped"), obs_dist = 
               if (calcSE) paste0("; relative SE ", ifelse(is.finite(lse), signif(lse, 2), "NaN")) else "",
               "). Consider fixing lambda or using lambda = \"tied\".", call. = FALSE)
   }
-  fit$conditions <- list(hessian = hessian, method = method, optMethod = optMethod, silent = silent, inner.control = inner.control, control = control, scaleFactor = scaleFactor, model = model, obs_dist = obs_dist, par = par, map = map, grad = grad, smoothGradient = smoothGradient, npoints = npoints, curweight = curweight, zetaScale = zetaScale, smoothPar = smoothPar, prior = origprior, coord = coord, out_of_bounds = out_of_bounds, barrier = barrier, lambda = lambda_est, lambda_mode = if (is.null(barrier)) NULL else c("fixed","tied","estimate")[lambda_mode + 1L], lambda_report = lambda_report, barrierOnset = if (is.null(barrier)) NULL else barrierOnset, calcSE = calcSE, obs_spec = obs_spec, ncores = ncores)
+  fit$conditions <- list(hessian = hessian, method = method, optMethod = optMethod, silent = silent, inner.control = inner.control, control = control, scaleFactor = scaleFactor, model = model, obs_dist = obs_dist, par = par, map = map, grad = grad, smoothGradient = smoothGradient, npoints = npoints, curweight = curweight, zetaScale = zetaScale, smoothPar = smoothPar, prior = origprior, coord = coord, out_of_bounds = out_of_bounds, barrier = barrier, lambda = lambda_est, lambda_mode = if (is.null(barrier)) NULL else c("fixed","tied","estimate")[lambda_mode + 1L], lambda_report = lambda_report, barrierOnset = if (is.null(barrier)) NULL else barrierOnset, calcSE = calcSE, obs_spec = obs_spec, ncores = ncores, add_order = if (dat$alt_order == 1L) 2L else 1L)
 
   boundsWarning(fit)
 

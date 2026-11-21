@@ -71,8 +71,7 @@ simLangevin(model, ...)
 
 \item{ncores}{Number of threads (OpenMP). Animals (tracks) are simulated in parallel; for a \code{fitLangevin}
 object, the likelihood used to reconstruct the fitted model and its standard errors is also evaluated with
-\code{ncores} threads. The random numbers are drawn serially from R's generator, in the same order as with one
-thread, so for a given seed the simulated tracks do not depend on \code{ncores}. Default:
+\code{ncores}, see \code{\link{fitLangevin}}). Default:
 \code{getOption("langevinSSM.ncores", 1)}. Ignored if the package was compiled without OpenMP support.}
 
 \item{data}{The \code{dataLangevin} object (as returned by \code{\link{formatData}} or \code{\link{simLangevin}}) used to fit the model.}

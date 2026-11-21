@@ -89,12 +89,15 @@ Any missing state process parameters are generated using \code{\link{initialValu
 \item{calcSE}{Logical indicating whether or not to calculate standard errors for the parameter estimates. Default: \code{TRUE}.}
 
 \item{ncores}{Number of threads (OpenMP) used to evaluate the likelihood and its derivatives. The likelihood is
-split into \code{ncores} parts (sums over time steps and observations) that are evaluated in parallel. Default:
+the sum over animals of each animal's likelihood; it is taped in one part per animal (all the tracks of an
+animal, see \code{\link{formatData}}), in a fixed number of tapes (a power of two, at most four) that does not
+depend on \code{ncores}, and up to \code{ncores} tapes are evaluated at the same time. The tapes are defined
+by the data and always added in the same order, so the result is identical for any \code{ncores} (and for
+repeated runs); \code{ncores} only changes the time. The speed-up is limited by the number of
+animals and by the largest animal; a fit of one animal uses one thread. Default:
 \code{getOption("langevinSSM.ncores", 1)}, i.e. a single thread unless set by the user, e.g. with
 \code{options(langevinSSM.ncores = 4)}. Values larger than the number of available processors are reduced to it.
-If the package was compiled without OpenMP support (e.g. on platforms where the compiler has none),
-\code{ncores} is ignored. Results agree with \code{ncores = 1} up to floating-point rounding (the order of
-summation differs).}
+If the package was compiled without OpenMP support, \code{ncores} is ignored (see \code{\link{has_omp}}).}
 
 \item{foldGuard}{Logical (or a positive number). If \code{TRUE}, the outer optimizer rejects any point at which the inner Hessian (of the latent path) is not positive definite with margin \code{1e-3} (or the number given). Near such points (``folds'', see \code{\link{checkFit}}) the Laplace approximation breaks down and the optimizer is otherwise drawn towards them. Rejected points are returned to the optimizer as non-finite, so the line search shortens the step (with \code{optMethod = "nloptr"}, the gradient at a rejected point is returned as 0, without redoing the inner optimization there). The optimizer restarts from the best point after an error, a false convergence (\code{nlminb}) or a negative NLopt status, within \code{iter.max} iterations (\code{nlminb}) or \code{maxeval} evaluations (\code{nloptr}) in total. The Laplace approximation requires a positive definite inner Hessian. Costs one sparse Cholesky factorization per evaluation (small compared with the inner optimization). Default: \code{FALSE}.}
 

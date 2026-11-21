@@ -29,13 +29,16 @@ Type hierLangevin(objective_function<Type>* obj)
 
   PARAMETER_VECTOR(mu);        // p population-level means (working scale)
   PARAMETER_VECTOR(log_sd);    // p population-level log SDs (diagonal between-individual D)
-  PARAMETER_MATRIX(u);         // n x p individual-level deviations (random effects)
+  LSSM_PARAMETER_MATRIX(u);        // n x p individual-level deviations (random effects)
 
   int n = theta_hat.rows();
   int p = theta_hat.cols();
 
-  // parallel_accumulator: required because the DLL may be compiled with OpenMP (see langevinSSM.hpp)
+  // parallel_accumulator: required because the DLL may be compiled with OpenMP (see langevinSSM.hpp).
   parallel_accumulator<Type> nll(obj);
+#ifdef _OPENMP
+  obj->max_parallel_regions = 1;
+#endif
 
   vector<Type> sd = exp(log_sd);
 

@@ -201,7 +201,7 @@ test_that("checkFit passes a well-behaved fit and reports its parts", {
   expect_false("repeatable" %in% names(chk$checks))
   expect_null(chk$repeat_check)
   chk_n <- checkFit(fit, dat, covs, jumps = FALSE, ncores = 2, verbose = FALSE)
-  expect_equal(chk_n$objective, chk$objective, tolerance = 1e-6)
+  expect_identical(chk_n$objective, chk$objective)            # the parts are the animals, not the threads
 })
 
 test_that("checkFit flags cubic interpolation and non-convergence", {

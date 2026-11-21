@@ -22,7 +22,7 @@ all: $(SHLIB)
 $(SHLIB): compile_tmb
 
 compile_tmb:
-	(cd TMB; "$(R_HOME)/bin/Rscript" --no-save --no-restore compile.R '$(LSSM_FLAGS)' '$(SHLIB_OPENMP_CXXFLAGS)')
+	(cd TMB; "$(R_HOME)/bin/Rscript" --no-save --no-restore compile.R '$(LSSM_FLAGS) $(CXX_VISIBILITY)' '$(SHLIB_OPENMP_CXXFLAGS)')
 
 clean:
 	rm -f $(SHLIB) $(OBJECTS)

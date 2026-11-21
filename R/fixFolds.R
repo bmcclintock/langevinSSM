@@ -12,8 +12,8 @@
 #' @param maxPerSegment Number of observations removed for a fold or jump from one segment after which a further
 #'   fold or jump in that segment drops the segment as a whole. Default: 2.
 #' @param minObs Segments left with fewer observed locations are dropped, see \code{\link{dropFixes}}. Default: 2.
-#' @param ncores Threads (OpenMP) for the refits and the checks. Default: the value used for \code{fit},
-#'   \code{fit$conditions$ncores}.
+#' @param ncores Threads (OpenMP) for the refits and the checks (the result does not depend on it). Default: the
+#'   value used for \code{fit}, \code{fit$conditions$ncores}.
 #' @param minSupport Smallest probability in the allowed area for the barrier check, passed to \code{\link{checkFit}}.
 #'   Default: 0.01.
 #' @param verbose Logical. Print progress? Default: \code{TRUE}.
@@ -36,8 +36,9 @@
 #' state-space model of tracking data fails to converge or gives a non-positive-definite Hessian. Starting each refit at the previous estimates is a continuation
 #' strategy: the optimum moves little when a few observations are removed.
 #'
-#' All checks and refits use \code{ncores} threads. Whether the result is the same with 1 and with more
-#' threads can be checked by refitting with a different \code{ncores}.
+#' All checks and refits use \code{ncores} threads. The likelihood is taped in one part per animal and the parts are
+#' always added in the same order (see \code{\link{fitLangevin}}), so the fixes removed and the final fit do not depend
+#' on \code{ncores}.
 #'
 #' @return A list with \code{fit} (the final \code{fitLangevin} object), \code{data} (the data it was fitted to),
 #'   \code{check} (its \code{\link{checkFit}} result), \code{dropped} (the observations removed, by round, with how
@@ -98,7 +99,7 @@ fixFolds <- function(fit, data, spatialCovs, maxRounds = 10, maxDropFrac = 0.02,
 }
 
 # refit with the settings of 'fit' (fold guard on)
-.refit <- function(fit, data, spatialCovs, par, ncores = 1L, ...) {
+.refit <- function(fit, data, spatialCovs, par, ncores = 1L, add_order = .cond_add_order(fit$conditions), ...) {
   cd <- fit$conditions
   lam <- switch(if (is.null(cd$lambda_mode)) "none" else cd$lambda_mode,
                 tied = "tied", estimate = "estimate", fixed = cd$lambda_report, none = NULL)
@@ -109,5 +110,5 @@ fixFolds <- function(fit, data, spatialCovs, maxRounds = 10, maxDropFrac = 0.02,
                silent = cd$silent, method = cd$method, optMethod = if (is.null(cd$optMethod)) "nlminb" else cd$optMethod, inner.control = cd$inner.control, control = cd$control,
                calcSE = isTRUE(cd$calcSE), ncores = ncores, foldGuard = TRUE)
   args <- utils::modifyList(args, list(...))
-  suppressMessages(suppressWarnings(do.call(fitLangevin, args)))
+  .with_add_order(add_order, suppressMessages(suppressWarnings(do.call(fitLangevin, args))))
 }

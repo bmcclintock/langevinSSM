@@ -9,8 +9,8 @@
 #' @param data The \code{dataLangevin} object used to fit the model.
 #' @param spatialCovs The list of spatial covariates (including the barrier, if any) used to fit the model.
 #' @param jumps Logical. Run the jump test (two extra objective evaluations per parameter)? Default: \code{TRUE}.
-#' @param ncores Number of threads (OpenMP) used to evaluate the objective for the checks. Default: the value
-#'   used for the fit, \code{fit$conditions$ncores}.
+#' @param ncores Number of threads (OpenMP) used to evaluate the objective for the checks (the result does not
+#'   depend on it). Default: the value used for the fit, \code{fit$conditions$ncores}.
 #' @param eigTol Smallest eigenvalue of a track segment's block of the inner Hessian below which the segment
 #'   is called a fold. Default: the \code{foldGuard} margin of the fit, else \code{1e-3}. When the fit used \code{foldGuard} (with the same value), did not
 #'   converge and the guard blocked steps, a segment \emph{at} \code{eigTol} (within 5\%) is also a fold: the
@@ -32,11 +32,9 @@
 #' two optima, one on either side of an obstacle. Where they meet the segment \emph{folds}: the inner Hessian becomes singular, the
 #' Laplace approximation breaks down and the objective jumps when the path switches side. The outer optimizer
 #' is drawn to such points, which shows up as false convergence, \code{NaN} standard errors, results that
-#' depend on the starting values or on \code{ncores}, or a fit that "converges" to different values each run.
+#' depend on the starting values or on rounding, or a fit that "converges" to different values each run.
 #'
-#' All checks use the objective built with \code{ncores} threads. Results agree with a single thread up to
-#' floating-point rounding (see \code{\link{fitLangevin}}); whether a fit is the same with 1 and with more
-#' threads can be checked by refitting.
+#' Whether the optimum is sensitive to rounding can be checked with \code{\link{checkRounding}}.
 #'
 #' The checks are:
 #' \describe{
@@ -82,7 +80,8 @@
 #'     every grid line, which puts small steps into the Laplace objective; the optimizer can stop on one.}
 #'   \item{barrier}{with \code{lambda = "tied"} the wall strength at every step is the stability limit of that
 #'     step, which makes the barrier extremely stiff for short steps. If potential problems are found, a fixed value
-#'     below the stability limit of the longest step (\code{lambdaSuggested}) is a better-behaved choice. A
+#'     below the stability limit of the longest step (\code{lambdaSuggested}, or better \code{\link{chooseLambda}})
+#'     is a better-behaved choice. A
 #'     stiff restoring force combined with an explicit discretization is the classic source of instability.}
 #' }
 #' Each check takes about as long as one to two outer iterations of the fit (the jump test: 2 objective
@@ -117,12 +116,14 @@
 #'     area) and \code{mahal} (the residual in units of the fitted error, \eqn{\sqrt{r^\top S^{-1} r}}).}
 #'   \item{inside}{all observations inside the barrier beyond their error, with \code{path_depth}, \code{mahal} and
 #'     \code{held}, or \code{NULL}.}
-#'   \item{lambdaSuggested}{a fixed barrier strength (0.8 x the stability limit of the longest time step at the
-#'     estimated sigma and gamma), or \code{NULL}.}
+#'   \item{lambdaSuggested}{a fixed barrier strength: 0.8 x the stability limit of the longest time step at the
+#'     estimated sigma and gamma (the first value of the grid of \code{\link{chooseLambda}}, which also checks
+#'     that it gives the same objective and path when the sums are split differently), or \code{NULL}.}
 #'   \item{time}{elapsed time in seconds.}
 #' }
 #'
-#' @seealso \code{\link{dropFixes}}, \code{\link{smoothCovs}}, \code{\link{trimTracks}}, \code{\link{fitLangevin}}
+#' @seealso \code{\link{dropFixes}}, \code{\link{smoothCovs}}, \code{\link{trimTracks}}, \code{\link{fitLangevin}},
+#'   \code{\link{chooseLambda}}, \code{\link{checkRounding}}
 #' @importFrom utils head
 #' @export
 checkFit <- function(fit, data, spatialCovs, jumps = TRUE, ncores = fit$conditions$ncores,
@@ -133,7 +134,6 @@ checkFit <- function(fit, data, spatialCovs, jumps = TRUE, ncores = fit$conditio
   t0 <- proc.time()[["elapsed"]]
   cond <- fit$conditions
   data <- class_dataLangevin(data)
-  ncores <- if (is.null(ncores)) 1L else .check_ncores(ncores)
   issues <- character(0); notes <- character(0)
   checks <- c(converged = NA, finite_SE = NA, no_fold = NA, no_jump = NA,
               no_inside = NA, interpolation = NA)
@@ -147,7 +147,8 @@ checkFit <- function(fit, data, spatialCovs, jumps = TRUE, ncores = fit$conditio
                                   paste(unique(names(se)[!is.finite(se)]), collapse = ", ")))
   }
 
-  # --- rebuild the objective at the estimate (ncores threads) ----------------------------------------
+  # --- rebuild the objective at the estimate ---------------------------------------------------------
+  ncores <- if (is.null(ncores)) 1L else .check_ncores(ncores)
   old <- .set_tmb_threads(ncores); on.exit(.restore_tmb_threads(old), add = TRUE)
   obj <- .make_obj(fit, data, spatialCovs)
   on.exit(try(TMB::FreeADFun(obj), silent = TRUE), add = TRUE)
@@ -279,7 +280,7 @@ checkFit <- function(fit, data, spatialCovs, jumps = TRUE, ncores = fit$conditio
     if (identical(cond$lambda_mode, "tied") && problems)
       issues <- c(issues, sprintf(paste0("lambda = \"tied\" makes the wall very stiff for short time steps. A fixed ",
                                          "lambda below the stability limit of the longest step, e.g. lambda = %g, ",
-                                         "may be better behaved."), lam_sug))
+                                         "may be better behaved; chooseLambda() checks that it is repeatable."), lam_sug))
   }
 
   # --- suspects ----------------------------------------------------------------------------------------
@@ -471,7 +472,9 @@ print.checkLangevin <- function(x, ...) {
     })
     data.frame(par = names(x)[j], delta_1e3 = df[1], delta_1e5 = df[2])
   }))
-  tab$jump <- !is.finite(tab$delta_1e5) | (abs(tab$delta_1e5) > 1e-2 & abs(tab$delta_1e5) > 0.1 * abs(tab$delta_1e3))
+  ## a non-finite change at 1e-3 (the inner solve failed there) cannot shrink with the step: it must not give NA
+  tab$jump <- !is.finite(tab$delta_1e5) |
+    (abs(tab$delta_1e5) > 1e-2 & (!is.finite(tab$delta_1e3) | abs(tab$delta_1e5) > 0.1 * abs(tab$delta_1e3)))
   rows <- integer(0)
   for (j in which(tab$jump)) {
     mv <- moves[, j]; mv[!obs | !is.finite(mv)] <- 0

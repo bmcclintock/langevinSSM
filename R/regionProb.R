@@ -19,7 +19,7 @@
 #' }
 #'
 #' @param fit A \code{fitLangevin} or \code{hierLangevin} object to supply the covariance matrix.
-#' @param spatialCovs List of \code{\link[terra]{SpatRaster}} spatial covariates used to fit the model.
+#' @param spatialCovs The spatial covariates used to fit the model (a named list, see \code{\link{fitLangevin}}); the habitat terms are computed with the formula of the fit.
 #' @param mask A \code{\link[terra]{SpatRaster}} with 1s in the region of interest and NAs/0s elsewhere.
 #' @param nSims Integer. Number of simulations to generate credible intervals. For \code{hierLangevin} objects, this dictates the number of draws from the between-individual MVN distribution used to integrate the marginal population-level probability, and \strong{must} be > 0. Default: \code{0}.
 #' @param level Numeric. The confidence level for the intervals. Default: \code{0.95}.
@@ -60,7 +60,7 @@ regionProb <- function(fit, spatialCovs, mask, nSims = 0, level = 0.95, individu
   }
   is_hierLangevin <- inherits(fit, "hierLangevin")
 
-  if(!is.list(spatialCovs) || !all(sapply(spatialCovs, inherits, "SpatRaster"))) stop("'spatialCovs' must be a list of SpatRaster objects")
+  spatialCovs <- .as_cov_list(spatialCovs)
   if(!inherits(mask, "SpatRaster")) stop("'mask' must be a SpatRaster object")
 
   if (is_hierLangevin && nSims <= 0) {
@@ -69,6 +69,7 @@ regionProb <- function(fit, spatialCovs, mask, nSims = 0, level = 0.95, individu
 
   verify_signatures(fit, spatialCovs = spatialCovs)
   if(!is_hierLangevin) boundsWarning(fit)
+  spatialCovs <- .fit_model_covs(fit, spatialCovs)   # habitat terms of the fit's formula
 
   if (!terra::compareGeom(spatialCovs[[1]], mask, stopOnError = FALSE)) {
     stop("The 'mask' raster must share the same projection (CRS), extent, and resolution as the rasters in 'spatialCovs'.")
@@ -80,7 +81,7 @@ regionProb <- function(fit, spatialCovs, mask, nSims = 0, level = 0.95, individu
   lambda <- NULL
   scaleFactor <- 1
 
-  if(!is.null(fit$conditions$barrier)) barrier <- fit$conditions$barrier
+  barrier <- .fit_barrier(fit)
   if(!is.null(fit$conditions$lambda)) lambda <- fit$conditions$lambda
   barrierOnset <- .cond_onset(fit$conditions)
   if(!is.null(fit$conditions$scaleFactor)) scaleFactor <- fit$conditions$scaleFactor

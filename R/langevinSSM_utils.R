@@ -117,6 +117,7 @@ print.fitLangevin <- function(x, ...) {
     cat("Message:          ", x$message, "\n")
   }
 
+  if (!is.null(x$conditions$formula)) cat("Habitat formula:  ", .fmt_formula(x$conditions$formula), "\n")
   cat("Max Log-Likelihood:", -x$objective, "\n")
   cat("Optimization time: ", round(x$elapsedTime[3], 2), "seconds\n")
 
@@ -319,6 +320,7 @@ summary.fitLangevin <- function(object, ...) {
     model_type = ifelse("vel" %in% names(object$estimates$random), "Underdamped", "Overdamped"),
     obs_dist = object$conditions$obs_dist,
     convergence = object$convergence,
+    formula = object$conditions$formula,
     message = object$message,
     loglik = -object$objective,
     elapsed = object$elapsedTime[3],
@@ -357,6 +359,8 @@ print.summary.fitLangevin <- function(x, digits = 4, signif.stars = TRUE, ...) {
   if (x$convergence != 0 && !is.null(x$message)) {
     cat("Message:          ", x$message, "\n")
   }
+
+  if (!is.null(x$formula)) cat("Habitat formula:  ", .fmt_formula(x$formula), "\n")
 
   cat("Max Log-Likelihood:", x$loglik, "\n")
   cat("Optimization time: ", round(x$elapsed, 2), "seconds\n")
@@ -679,6 +683,7 @@ get_data_signature <- function(data, coord = c("x", "y")) {
 
 get_covs_signature <- function(spatialCovs) {
   if (is.null(spatialCovs)) return(NULL)
+  spatialCovs <- .as_cov_list(spatialCovs)
 
   # 1. Define fixed, deterministic cell locations
   n_cells <- terra::ncell(spatialCovs[[1]])
@@ -987,22 +992,14 @@ boundsWarning <- function(fit, as_warning = TRUE) {
   )
 }
 
+# Habitat covariates plus (with a barrier, the prepBarrier() raster 'barrier') a last layer holding the barrier potential
 .prep_barrier_raster <- function(spatialCovs, barrier, lambda, scaleFactor, barrierOnset = "res") {
   if (is.null(barrier)) {
     return(list(spatialCovs = spatialCovs, mod_spatialCovs = spatialCovs, barrier_sdf = NULL))
   }
-
-  if (!(barrier %in% names(spatialCovs))) {
-    stop(sprintf("Barrier raster '%s' not found in spatialCovs.", barrier))
-  }
-
-  barrier_sdf <- spatialCovs[[barrier]]
-  if (!isTRUE(attr(barrier_sdf, "barLangevin"))) {
-    stop("barrier is not a 'barLangevin' object created by prepBarrier.")
-  }
-
+  .check_barrier(barrier, spatialCovs)
+  barrier_sdf <- barrier
   spatialCovs_clean <- spatialCovs
-  spatialCovs_clean[[barrier]] <- NULL
 
   if (is.null(lambda)) {
     stop("To plot a barrier without a fitted model ('fit'), you must manually specify 'lambda'.")
@@ -1245,12 +1242,8 @@ print.hierLangevin <- function(x, ...) {
 # (the barrier raster, if any, is split off as in fitLangevin()).
 .fit_tmb_data <- function(object, data, spatialCovs) {
   cond <- object$conditions
-  if (!is.null(cond$barrier)) {
-    barrier_sdf <- spatialCovs[[cond$barrier]]   # build_tmb_data() converts to working units
-    spatialCovs[[cond$barrier]] <- NULL
-  } else {
-    barrier_sdf <- NULL
-  }
+  spatialCovs <- .fit_model_covs(object, spatialCovs)   # habitat terms of the fit's formula
+  barrier_sdf <- .fit_barrier(object)                   # build_tmb_data() converts to working units
   dat <- build_tmb_data(data, spatialCovs, cond$model, cond$coord, cond$scaleFactor,
                         cond$smoothGradient, cond$npoints, cond$curweight,
                         cond$zetaScale, obs_dist = cond$obs_dist, barrier_sdf = barrier_sdf,

@@ -5,7 +5,7 @@
 #'
 #' @param fit A \code{fitLangevin} object.
 #' @param data A \code{dataLangevin} object used to fit the model.
-#' @param spatialCovs A list of named \code{\link[terra]{SpatRaster-class}} objects containing the spatial covariates.
+#' @param spatialCovs The spatial covariates used to fit the model (a named list, see \code{\link{fitLangevin}}); the habitat terms are computed with the formula of the fit.
 #' @param nSims Integer. The number of Rademacher vectors used for Hutchinson's trace estimator (if the exact sparse inverse fails). Default: 200.
 #' @param ncores Number of threads (OpenMP) used to evaluate the likelihood (two objective functions and a joint precision matrix are computed). See \code{\link{fitLangevin}}. Default: \code{getOption("langevinSSM.ncores", 1)}.
 #'
@@ -48,12 +48,8 @@ cAIC <- function(fit, data, spatialCovs, nSims = 200, ncores = getOption("langev
   zetaScale <- fit$conditions$zetaScale
   obs_dist <- fit$conditions$obs_dist
 
-  spatialCovs_copy <- spatialCovs
-  barrier_sdf <- NULL
-  if (!is.null(barrier)) {
-    barrier_sdf <- spatialCovs_copy[[barrier]]
-    spatialCovs_copy[[barrier]] <- NULL
-  }
+  spatialCovs_copy <- .fit_model_covs(fit, spatialCovs)   # habitat terms of the fit's formula
+  barrier_sdf <- .fit_barrier(fit)
 
   dat_joint <- build_tmb_data(
     data = data,

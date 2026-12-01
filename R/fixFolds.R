@@ -90,14 +90,14 @@ fixFolds <- function(fit, data, spatialCovs, maxRounds = 10, maxDropFrac = 0.02,
     dropped <- rbind(dropped, rec)
     if (verbose) print(rec, row.names = FALSE)
     par <- getPar(fit)
-    fit0 <- fit[c("conditions", "par")]                              # .refit needs only the settings
+    fit0 <- fit[c("conditions", "par", "barrier")]                   # .refit needs only the settings (and the barrier)
     kept <- attr(new, "kept_rows")
     par$mu <- par$mu[kept, , drop = FALSE]
     if (!is.null(par$vel)) par$vel <- par$vel[kept, , drop = FALSE]
     data <- new
     reset <- match(rec$row[rec$how == "set to missing"], kept)   # their path was pulled by the removed fix
     par <- .restart_rows(par, data, reset[!is.na(reset)],
-                         if (is.null(fit0$conditions$barrier)) NULL else spatialCovs[[fit0$conditions$barrier]])
+                         .fit_barrier(fit0))
     fit <- NULL; invisible(gc(verbose = FALSE))                     # free the previous fit's model memory first
     fit <- .refit(fit0, data, spatialCovs, par, ncores = if (is.null(ncores)) 1L else ncores)
     invisible(gc(verbose = FALSE))
@@ -111,7 +111,7 @@ fixFolds <- function(fit, data, spatialCovs, maxRounds = 10, maxDropFrac = 0.02,
   cd <- fit$conditions
   lam <- switch(if (is.null(cd$lambda_mode)) "none" else cd$lambda_mode,
                 tied = "tied", estimate = "estimate", fixed = cd$lambda_report, none = NULL)
-  args <- list(data = data, model = cd$model, obs_dist = cd$obs_dist, spatialCovs = spatialCovs, barrier = cd$barrier,
+  args <- list(data = data, model = cd$model, obs_dist = cd$obs_dist, spatialCovs = spatialCovs, formula = cd$formula, barrier = .fit_barrier(fit),
                par = par, lambda = lam, barrierOnset = cd$barrierOnset, prior = cd$prior, map = cd$map, coord = cd$coord,
                scaleFactor = cd$scaleFactor, grad = .cond_grad(cd), smoothGradient = cd$smoothGradient,
                npoints = cd$npoints, curweight = cd$curweight, zetaScale = cd$zetaScale, hessian = cd$hessian,

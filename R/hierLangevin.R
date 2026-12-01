@@ -203,11 +203,15 @@ hierLangevin <- function(fit_list, mpl = FALSE, id_col_name = "id", silent = TRU
     est_i <- est_all_i[sel_i, , drop = FALSE]
 
     # Check for identical structural arguments
-    if (!identical(fit_list[[i]]$conditions$barrier, base_barrier)) {
-      stop(sprintf("Barrier argument for individual '%s' does not match individual '%s'. All individuals must be fitted with the same barrier constraint.", ids[i], ids[1]))
+    if (!identical(fit_list[[i]]$conditions$barrier, base_barrier) ||
+        !isTRUE(all.equal(fit_list[[i]]$signatures$barrier, fit_list[[1]]$signatures$barrier, tolerance = 1e-5))) {
+      stop(sprintf("The barrier of individual '%s' does not match individual '%s'. All individuals must be fitted with the same barrier.", ids[i], ids[1]))
     }
     if (base_lambda_mode != "estimate" && !identical(fit_list[[i]]$conditions$lambda, base_lambda)) {
       stop(sprintf("Lambda penalty for individual '%s' does not match individual '%s'. All individuals fitted with a fixed lambda must use the same value.", ids[i], ids[1]))
+    }
+    if (!identical(.fmt_formula(fit_list[[i]]$conditions$formula), .fmt_formula(fit_list[[1]]$conditions$formula))) {
+      stop(sprintf("The habitat formula of individual '%s' does not match individual '%s'. All individuals must be fitted with the same formula.", ids[i], ids[1]))
     }
     if (!isTRUE(all.equal(.cond_onset(fit_list[[i]]$conditions), base_onset))) {
       stop(sprintf("barrierOnset for individual '%s' does not match individual '%s'. All individuals must be fitted with the same barrier potential.", ids[i], ids[1]))
@@ -386,12 +390,13 @@ hierLangevin <- function(fit_list, mpl = FALSE, id_col_name = "id", silent = TRU
     covariance = covariance,
     conditions = list(params = params, mpl = mpl, silent = silent, control = control,
                       model = model_type, param_names = param_names, ids = ids,
-                      barrier = base_barrier,
+                      formula = fit_list[[1]]$conditions$formula, barrier = base_barrier,
                       lambda = if (identical(base_lambda_mode, "estimate")) "estimate" else base_lambda,
                       lambda_mode = if (identical(base_lambda_mode, "none")) NULL else base_lambda_mode,
                       barrierOnset = if (is.null(base_barrier)) NULL else base_onset,
                       scaleFactor = base_sf),
-    signatures = list(covs = base_covs_sig),
+    signatures = list(covs = base_covs_sig, barrier = fit_list[[1]]$signatures$barrier),
+    barrier = fit_list[[1]]$barrier,
     tmb_setup = tmb_setup,
     sdreport = if (!inherits(sdr, "try-error")) sdr else NULL
   )

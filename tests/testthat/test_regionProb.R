@@ -38,7 +38,7 @@ test_that("regionProb catches invalid inputs", {
   fit <- get_mock_fit_for_rp()
 
   expect_error(regionProb(fit = list(), spatialCovs = env$covs, mask = env$mask), "must be a fitLangevin object")
-  expect_error(regionProb(fit = fit, spatialCovs = env$mask, mask = env$mask), "must be a list of SpatRaster")
+  expect_error(regionProb(fit = fit, spatialCovs = "not_a_raster", mask = env$mask), "must be a named list of SpatRaster objects")
   expect_error(regionProb(fit = fit, spatialCovs = env$covs, mask = env$mask, nSims = -10), "single non-negative integer")
 })
 

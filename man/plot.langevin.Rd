@@ -27,6 +27,7 @@
   x,
   spatialCovs,
   beta = NULL,
+  barrier = NULL,
   log = TRUE,
   extent = NULL,
   normalize = FALSE,
@@ -73,7 +74,9 @@ plotUD(x, log = TRUE, extent = NULL, time = NULL, ...)
 
 \item{...}{Additional arguments passed to internal plotting methods.}
 
-\item{beta}{Optional numeric vector of habitat selection coefficients (for \code{simLangevin} only). Must match the length of \code{spatialCovs} minus the barrier (if present). If provided, plots the UD instead of individual covariates.}
+\item{beta}{Optional numeric vector of habitat selection coefficients (for \code{simLangevin} only). Must match the number of habitat terms (of the formula of the simulated data, or the layers of \code{spatialCovs}). If provided, plots the UD instead of individual covariates.}
+
+\item{barrier}{Optional barrier (for \code{simLangevin} with \code{beta} only): the signed distance field returned by \code{\link{prepBarrier}} that was used in \code{\link{simLangevin}}. The barrier penalty (\code{lambda}) and onset length are those of the simulation (or \code{"tied"} and \code{0} if the data were simulated without a barrier). Default: \code{NULL} (no barrier).}
 
 \item{tracks}{Optional (\code{plot.resLangevin} only). Without \code{by}: a vector of track IDs to plot separately, or \code{"all"} to plot each track individually; if \code{NULL} (default), residuals for all tracks are aggregated into a single set of plots. With \code{by}: the track IDs to include (\code{NULL} or \code{"all"}: all tracks).}
 

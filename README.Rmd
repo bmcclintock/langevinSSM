@@ -193,7 +193,7 @@ plot(reg_prob, log = TRUE)
 
 ### Spatial constraints (i.e., barriers)
 
-To include barriers to movement (e.g., land for marine animals), the `prepBarrier` function can be used to create a signed distance field (SDF) from a binary raster mask (where 1 indicates allowed movement areas and 0 indicates restricted movement areas) or polygons (as `sf', `sfc', or `SpatVector-class' objects). When included in `spatialCovs` and identified by the `barrier` argument in `simLangevin` and `fitLangevin`, the SDF is then included as part of a penalty term with strength `lambda`:
+To include barriers to movement (e.g., land for marine animals), the `prepBarrier` function can be used to create a signed distance field (SDF) from a binary raster mask (where 1 indicates allowed movement areas and 0 indicates restricted movement areas) or polygons (as `sf', `sfc', or `SpatVector-class' objects). The SDF is given with the `barrier` argument of `simLangevin` and `fitLangevin` (it is not a habitat covariate and is not part of `spatialCovs`) and is included as part of a penalty term with strength `lambda`. It is stored in the fit, so downstream functions (e.g. `plot`, `getUD`, `checkFit`) use it automatically:
 ```{r barrier, eval=TRUE, echo=-19}
 # create a dummy barrier mask (left half restricted = 0, right half allowed = 1)
 coast_barrier <- exampleCovs[[1]]
@@ -201,12 +201,14 @@ terra::values(coast_barrier) <- ifelse(terra::crds(coast_barrier)[, "x"]
                                        >= mean(terra::crds(coast_barrier)[, "x"]), 1, 0)
 names(coast_barrier) <- "coast_barrier"
 
-# convert mask to SDF and add to the spatial covariates list
+# convert mask to SDF (the barrier)
 # maskBuffer adds 1 cell buffer to barrier
-exampleCovs_barrier <- exampleCovs
 maskBuff <- maskBuffer(coast_barrier,bufferCells=1)
-exampleCovs_barrier$coast_barrier <- prepBarrier(maskBuff)
-exampleCovs_barrier$d2coast <- exampleCovs_barrier$coast_barrier
+sdf <- prepBarrier(maskBuff)
+
+# distance to coast as a habitat covariate
+exampleCovs_barrier <- exampleCovs
+exampleCovs_barrier$d2coast <- sdf
 
 # add a beta coefficient for d2c to the parameter list
 # negative value indicates slight attraction to the "coast"
@@ -219,13 +221,14 @@ simDat_barrier <- simLangevin(par = par_barrier,
                               nbAnimals = 3,
                               spatialCovs = exampleCovs_barrier,
                               lambda = 4,
-                              barrier = "coast_barrier",
+                              barrier = sdf,
                               measurementError = list(smaj.sd = 4,
                                                       smin.sd = 1,
                                                       eor.lim = c(0,180)))
 
 fit_barrier <- fitLangevin(data = simDat_barrier,
                            spatialCovs = exampleCovs_barrier,
+                           barrier = sdf,
                            lambda = 4)
 fit_barrier
 
@@ -237,6 +240,7 @@ plot(fit_barrier, data = simDat_barrier,
 
 fit_barrier_tied <- fitLangevin(data = simDat_barrier,
                                 spatialCovs = exampleCovs_barrier,
+                                barrier = sdf,
                                 lambda = "tied")
 fit_barrier_tied
 
@@ -246,6 +250,7 @@ plot(fit_barrier_tied, data = simDat_barrier,
 
 fit_barrier_est <- fitLangevin(data = simDat_barrier,
                                spatialCovs = exampleCovs_barrier,
+                               barrier = sdf,
                                lambda = "estimate")
 fit_barrier_est
 

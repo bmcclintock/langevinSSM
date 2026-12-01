@@ -16,8 +16,14 @@ make_barrier_covs <- function() {
   cov1 <- terra::rast(nrows = 20, ncols = 20, ext = c(-100, 200, -100, 200))
   terra::values(cov1) <- terra::yFromCell(cov1, seq_len(terra::ncell(cov1))) / 100
   names(cov1) <- "cov1"
-  list(cov1 = cov1, coast_barrier = bar)
+  list(cov1 = cov1)
 }
+make_barrier_sdf <- function() {
+  r <- terra::rast(nrows = 20, ncols = 20, ext = c(-100, 200, -100, 200))
+  terra::values(r) <- ifelse(terra::xFromCell(r, seq_len(terra::ncell(r))) >= 50, 1, 0)
+  suppressMessages(prepBarrier(r))
+}
+bar <- make_barrier_sdf()
 
 make_barrier_data <- function() {
   df <- data.frame(
@@ -35,7 +41,7 @@ make_barrier_data <- function() {
 fit_estimate <- function(dat, covs, lambda0 = 0.5, ...) {
   m <- list(beta = factor(NA), sigma = factor(NA), gamma = factor(NA))
   suppressWarnings(suppressMessages(fitLangevin(
-    data = dat, model = "underdamped", spatialCovs = covs, barrier = "coast_barrier",
+    data = dat, model = "underdamped", spatialCovs = covs, barrier = bar,
     par = list(beta = 0.1, sigma = 5, gamma = 0.5, lambda = lambda0),
     map = m, lambda = "estimate", silent = TRUE, calcSE = FALSE,
     control = list(trace = 0, iter.max = 100, eval.max = 100), ...)))
@@ -119,7 +125,7 @@ test_that("the reported natural-scale lambda is invariant to scaleFactor", {
 
   lr <- vapply(c(1, 2), function(sf) {
     fit <- suppressWarnings(suppressMessages(fitLangevin(
-      data = dat, model = "underdamped", spatialCovs = covs, barrier = "coast_barrier",
+      data = dat, model = "underdamped", spatialCovs = covs, barrier = bar,
       par = list(beta = 0.1, sigma = 5, gamma = 0.5), map = m, lambda = "tied",
       scaleFactor = sf, silent = TRUE, calcSE = FALSE)))
     fit$conditions$lambda_report
@@ -149,7 +155,7 @@ test_that("a log_lambda prior is rejected unless lambda = 'estimate'", {
   m <- list(beta = factor(NA), sigma = factor(NA), gamma = factor(NA))
   pr <- data.frame(mean = 0, sd = 0.5); rownames(pr) <- "log_lambda"
   expect_error(suppressMessages(fitLangevin(
-    data = dat, model = "underdamped", spatialCovs = covs, barrier = "coast_barrier",
+    data = dat, model = "underdamped", spatialCovs = covs, barrier = bar,
     par = list(beta = 0.1, sigma = 5, gamma = 0.5), map = m, lambda = "tied",
     prior = pr, silent = TRUE, calcSE = FALSE)), "log_lambda")
 })
@@ -159,12 +165,12 @@ test_that("tied and fixed lambda reject par$lambda", {
   m <- list(beta = factor(NA), sigma = factor(NA), gamma = factor(NA))
 
   expect_error(suppressMessages(fitLangevin(
-    data = dat, model = "underdamped", spatialCovs = covs, barrier = "coast_barrier",
+    data = dat, model = "underdamped", spatialCovs = covs, barrier = bar,
     par = list(beta = 0.1, sigma = 5, gamma = 0.5, lambda = 100), map = m,
     lambda = "tied", silent = TRUE, calcSE = FALSE)), "par\\$lambda")
 
   expect_error(suppressMessages(fitLangevin(
-    data = dat, model = "underdamped", spatialCovs = covs, barrier = "coast_barrier",
+    data = dat, model = "underdamped", spatialCovs = covs, barrier = bar,
     par = list(beta = 0.1, sigma = 5, gamma = 0.5, lambda = 100), map = m,
     lambda = 100, silent = TRUE, calcSE = FALSE)), "par\\$lambda")
 })

@@ -19,7 +19,7 @@ trimTracks(
 \arguments{
 \item{data}{A \code{dataLangevin} object.}
 
-\item{barrier}{Optional barrier raster (signed distance, positive = allowed), e.g. \code{spatialCovs$barrier}.
+\item{barrier}{Optional barrier: the signed distance field of \code{\link{prepBarrier}} (positive = allowed).
 If given, observations inside the barrier whose error distribution puts less than \code{minSupport} within
 \code{tolerance} of the allowed area are removed (see Details). Default: \code{NULL} (none removed).}
 

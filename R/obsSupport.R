@@ -230,8 +230,7 @@ obsError <- function(fit = NULL, par = NULL, obs_dist = "Gaussian", ell_ref = NU
 #' Gaussian, t or pseudo-Huber distribution (\code{obs_dist}) with its \code{df} or \code{k}.
 #'
 #' @param data A \code{dataLangevin} object.
-#' @param barrier The barrier: the signed distance raster of \code{\link{prepBarrier}} (e.g.
-#'   \code{spatialCovs$barrier}), a binary mask (1 = allowed) or polygons (with \code{template} and
+#' @param barrier The barrier: the signed distance raster of \code{\link{prepBarrier}}, a binary mask (1 = allowed) or polygons (with \code{template} and
 #'   \code{restricted}), as for \code{\link{prepBarrier}}.
 #' @param obsError The observation error model: a \code{fitLangevin} object (its estimates), an \code{\link{obsError}}
 #'   object, or a list of observation parameters (Gaussian errors). Default: \code{NULL} (Gaussian, the reported errors

@@ -75,7 +75,7 @@ narRaw$x.err[floc_idx] <- narRaw$y.err[floc_idx] <- 50
 
 narDat <- narFilt <- formatData(narRaw, id="ID", date="datetime_UTC", coord=c("X","Y"), lc = "loc_class")
 
-covs <- list(bathy=scale(bathy * maskBuff), barrier = barrier)
+covs <- list(bathy=scale(bathy * maskBuff))   # habitat covariates only; the barrier is given separately
 
 # number of locations in land cells (ETOPO land mask: 8384, 40%)
 leaksDat <- maskLeakage(narDat,mask, level=1.e-6, tolerance=0,coord=c("x","y"))
@@ -89,13 +89,13 @@ leaksRoute <- maskLeakage(narFilt,mask, level=1, tolerance=res(mask)[1]*2+1,coor
 onset <- 5000
 
 narPar <- list(beta = 0, sigma = 3000, gamma = 1,
-             psi = 15, psi_maj = 0.6, b_maj = 0.4, b_min = 0.4,
-             tau = c(1, 1), rho_o = 0,
-             mu  = cbind(narFilt$mu.x_pr, narFilt$mu.y_pr))
+               psi = 15, psi_maj = 0.6, b_maj = 0.4, b_min = 0.4,
+               tau = c(1, 1), rho_o = 0,
+               mu  = cbind(narFilt$mu.x_pr, narFilt$mu.y_pr))
 
-narFit <- fitLangevin(narFilt, model = model, spatialCovs = covs, barrier = "barrier", barrierOnset = onset,
-                   obs_dist = "Gaussian", par = narPar, scaleFactor = scaleFactor,
-                   control = list(trace = 1))
+narFit <- fitLangevin(narFilt, model = model, spatialCovs = covs, barrier = barrier, barrierOnset = onset,
+                      obs_dist = "Gaussian", par = narPar, scaleFactor = scaleFactor,
+                      control = list(trace = 1))
 
 narFit
 
@@ -104,7 +104,7 @@ plot(narFit,spatialCovs=covs,data=narFilt,extent=origextent,normalize=TRUE,maskR
 narLeaks <- maskLeakage(narFit,mask,level=1,tolerance = res(mask)[1]+1.e-6)
 
 narSim <- simLangevin(model=narFit,data=narFilt,spatialCovs=covs,conditional=FALSE,timeStep="5 mins")
-plot(narSim,spatialCovs=covs["bathy"],extent=origextent,maskRast=maskBuff)
+plot(narSim,spatialCovs=covs,extent=origextent,maskRast=maskBuff)
 simLeaks <- maskLeakage(narSim,mask,level=1,tolerance = res(mask)[1]+1.e-6)
 
 # hierarchical analysis
@@ -127,7 +127,7 @@ for(a in sort(unique(narFilt$animal))){
   par <- hierPar
   par$mu <- hierPar$mu[narFilt$animal==a,]
 
-  fit <- fitLangevin(dat, model = model, spatialCovs = covs, barrier = "barrier", barrierOnset = onset,
+  fit <- fitLangevin(dat, model = model, spatialCovs = covs, barrier = barrier, barrierOnset = onset,
                            obs_dist = "Gaussian", par = par, prior = obsPrior, scaleFactor = scaleFactor)
 
   fitRes <- fixFolds(fit, dat, covs, maxRounds = 40, maxDropFrac = 0.02, ncores = 1, minSupport = 0.01, verbose = FALSE)
@@ -142,10 +142,8 @@ for(a in sort(unique(narFilt$animal))){
 
 narHier <- hierLangevin(fits, params = "movement")
 narHier
-narHier$estimates$natural
 
 popUD <- getUD(spatialCovs=covs,fit=narHier,nSims=1000,maskRast=mask,extent=origextent)
 
 # individual-level (shrunk) estimates
 narHier$estimates$random
-

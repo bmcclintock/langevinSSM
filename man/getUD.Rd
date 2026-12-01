@@ -8,6 +8,7 @@ getUD(
   spatialCovs,
   fit,
   beta,
+  formula = NULL,
   barrier = NULL,
   lambda = NULL,
   barrierOnset = "res",
@@ -23,13 +24,15 @@ getUD(
 )
 }
 \arguments{
-\item{spatialCovs}{List of named \code{\link[terra]{SpatRaster-class}} objects containing the spatial covariates. The covariates must be on the same spatial grid and have the same spatial extent.}
+\item{spatialCovs}{The spatial covariates: a named list of \code{\link[terra]{SpatRaster-class}} objects, one covariate per element (e.g., \code{list(bathy = bathy, d2c = d2c)}). A single-layer element is a static covariate; a multi-layer element is a dynamic covariate whose layers are the times (with \code{\link[terra]{time}} values). All covariates must be on the same spatial grid. The barrier is not a covariate and is given separately (\code{barrier}).}
 
 \item{fit}{A \code{fitLangevin} or \code{hierLangevin} object.}
 
-\item{beta}{Numeric vector of habitat selection coefficients for the spatial covariates. The order of the coefficients must match the order of the covariates in \code{spatialCovs}.}
+\item{beta}{Numeric vector of habitat selection coefficients, in the order of the habitat terms (of \code{formula}, or the covariates in \code{spatialCovs}).}
 
-\item{barrier}{Character string. The name of the barrier in \code{spatialCovs} that is represented as a signed distance field (see \code{\link{prepBarrier}}). If provided, this raster is exclusively used for the barrier penalty and is not included in the habitat selection covariates. Default: \code{NULL} (no barrier). If \code{fit} is provided, this is extracted automatically.}
+\item{formula}{Habitat formula used with \code{beta} (see \code{\link{fitLangevin}}). With \code{fit}, the formula of the fit is used. Default: \code{NULL} (every layer of \code{spatialCovs}).}
+
+\item{barrier}{The barrier used with \code{beta}: the signed distance field returned by \code{\link{prepBarrier}} (on the grid of \code{spatialCovs}). Default: \code{NULL} (no barrier). With \code{fit}, the barrier of the fit is used (and \code{barrier} must not be given).}
 
 \item{lambda}{Barrier strength: a non-negative number (soft wall of that stiffness) or \code{"tied"} / \code{Inf} (hard wall: zero utilization of the restricted zone). Default: \code{NULL}. If \code{fit} is provided, this is extracted automatically (\code{Inf} for fits with \code{lambda = "tied"}; for \code{hierLangevin} fits whose Stage I fits used \code{lambda = "estimate"}, \eqn{\lambda} is integrated over its population distribution, or each individual's \eqn{\lambda} is used, see \code{\link{hierLangevin}}).}
 

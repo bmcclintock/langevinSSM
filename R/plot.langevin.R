@@ -12,8 +12,9 @@
 #'
 #' @param x A \code{fitLangevin}, \code{dataLangevin}, \code{simLangevin}, \code{regLangevin}, \code{udLangevin}, or \code{resLangevin} object.
 #' @param spatialCovs List of named \code{\link[terra]{SpatRaster-class}} objects. Used to compute the UD or plotted as the background.
-#' @param beta Optional numeric vector of habitat selection coefficients (for \code{simLangevin} only). Must match the length of \code{spatialCovs} minus the barrier (if present). If provided, plots the UD instead of individual covariates.
+#' @param beta Optional numeric vector of habitat selection coefficients (for \code{simLangevin} only). Must match the number of habitat terms (of the formula of the simulated data, or the layers of \code{spatialCovs}). If provided, plots the UD instead of individual covariates.
 #' @param log Logical. Indicates whether to plot the Utilization Distribution (UD) on the log scale (\code{TRUE}) or the probability scale (\code{FALSE}). For \code{plot.regLangevin}, the default is \code{FALSE}. For all other UD plotting methods, the default is \code{TRUE}. When plotting a \code{SpatRaster} that contains uncertainty metrics via \code{plotUD}, this argument also toggles the standard error layers between log-scale SE and natural-scale SE.
+#' @param barrier Optional barrier (for \code{simLangevin} with \code{beta} only): the signed distance field returned by \code{\link{prepBarrier}} that was used in \code{\link{simLangevin}}. The barrier penalty (\code{lambda}) and onset length are those of the simulation (or \code{"tied"} and \code{0} if the data were simulated without a barrier). Default: \code{NULL} (no barrier).
 #' @param extent Optional. A numeric vector of length 4 \code{c(xmin, xmax, ymin, ymax)} or a \code{\link[terra]{SpatExtent}} object defining the bounding box. If \code{NULL} (default), the extent is automatically calculated from the track data. If \code{extent} is not provided to \code{plot.fitLangevin} or \code{plot.simLangevin}, the UD is not normalized within the extent of the plot (it normalizes globally over the extent of \code{spatialCovs}).
 #' @param normalize Logical. If \code{TRUE}, the plotted utilization distribution (UD) is renormalized to the extent of the plot (either the provided \code{extent} or the automatically calculated one). If \code{FALSE} (default), the UD is normalized globally over the full extent of the provided \code{spatialCovs} regardless of the plot extent.
 #' @param data Optional \code{dataLangevin} object. For \code{plot.fitLangevin}, observed coordinates will be plotted beneath the estimated locations. For \code{plot.resLangevin}, the data used to compute the residuals (same rows, in the same order), from which \code{by} variables not in the residuals (e.g. \code{lc}) are taken.
@@ -42,6 +43,7 @@ plot.fitLangevin <- function(x, spatialCovs, log = TRUE, extent = NULL, normaliz
 
   verify_signatures(x, data = data, spatialCovs = spatialCovs)
   boundsWarning(x)
+  spatialCovs <- .fit_model_covs(x, spatialCovs)   # habitat terms of the fit's formula
 
   # --- Prepare Tracks ---
   has_est <- !is.null(x$estimates$random$mu$est)
@@ -91,7 +93,7 @@ plot.fitLangevin <- function(x, spatialCovs, log = TRUE, extent = NULL, normaliz
     track_df <- track_df[!is.na(track_df$x) & !is.na(track_df$y), ]
   }
 
-  barrier <- x$conditions$barrier
+  barrier <- .fit_barrier(x)
   lambda <- x$conditions$lambda
   barrierOnset <- .cond_onset(x$conditions)
   scaleFactor <- x$conditions$scaleFactor
@@ -141,8 +143,9 @@ plot.fitLangevin <- function(x, spatialCovs, log = TRUE, extent = NULL, normaliz
 #' @rdname plot.langevin
 #' @method plot simLangevin
 #' @export
-plot.simLangevin <- function(x, spatialCovs, beta = NULL, log = TRUE, extent = NULL, normalize = FALSE, time = NULL, compact = TRUE, maskRast = NULL, ...) {
+plot.simLangevin <- function(x, spatialCovs, beta = NULL, barrier = NULL, log = TRUE, extent = NULL, normalize = FALSE, time = NULL, compact = TRUE, maskRast = NULL, ...) {
   if (missing(spatialCovs)) stop("You must provide the 'spatialCovs' list.")
+  spatialCovs <- .as_cov_list(spatialCovs)
 
   if (is.null(beta)){
     return(plot.dataLangevin(x, spatialCovs, extent = extent, time = time, compact = compact, maskRast = maskRast, ...))
@@ -150,17 +153,15 @@ plot.simLangevin <- function(x, spatialCovs, beta = NULL, log = TRUE, extent = N
 
   if (!requireNamespace("ggplot2", quietly = TRUE)) stop("Package \"ggplot2\" needed for plotting. Please install it.", call. = FALSE)
 
-  barrier <- attr(x, "barrier")
+  .check_barrier(barrier, spatialCovs)
   lambda <- attr(x, "lambda")
+  if (is.null(lambda)) lambda <- "tied"
   barrierOnset <- if (is.null(attr(x, "barrierOnset"))) 0 else attr(x, "barrierOnset")
   sf_attr <- attr(x, "scaleFactor")
   scaleFactor <- if (!is.null(sf_attr)) sf_attr else 1
-
-  # Check that lengths line up after handling the barrier
+  # habitat terms of the formula of the simulation
+  spatialCovs <- .model_covs(spatialCovs, attr(x, "formula"))
   expected_length <- length(spatialCovs)
-  if (!is.null(barrier) && barrier %in% names(spatialCovs)) {
-    expected_length <- expected_length - 1
-  }
 
   if (length(beta) != expected_length) {
     stop(sprintf("The length of 'beta' must match the number of habitat covariates in 'spatialCovs' (%d).", expected_length))

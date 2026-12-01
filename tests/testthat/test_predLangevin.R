@@ -79,7 +79,7 @@ test_that("Base argument validation works correctly", {
                    "must be provided and must be a formatted 'dataLangevin' object")
 
       expect_error(suppressMessages(predLangevin(mocks$fit, data = mocks$data, spatialCovs = "not_a_list")),
-                   "must be provided as a list of SpatRaster")
+                   "must be a named list of SpatRaster objects")
     })
   })
 })

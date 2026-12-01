@@ -1,13 +1,12 @@
 #' Smooth habitat covariates
 #'
-#' Smooths every habitat layer of \code{spatialCovs} (but not the barrier) with a Gaussian kernel of standard
+#' Smooths every habitat layer of \code{spatialCovs} with a Gaussian kernel of standard
 #' deviation \code{sd} and re-scales the layers. Smoothing is a modelling choice (the spatial scale at which
 #' animals respond to the habitat), not a routine step: it is usually not needed for a stable fit, and it changes
 #' the meaning of the habitat coefficients.
 #'
-#' @param spatialCovs List of \code{\link[terra]{SpatRaster-class}} covariates, as for \code{\link{fitLangevin}}.
+#' @param spatialCovs Covariates, as for \code{\link{fitLangevin}} (a named list of \code{SpatRaster} objects).
 #' @param sd Standard deviation of the Gaussian kernel (map units), the same for all habitat layers.
-#' @param barrier Name of the barrier layer in \code{spatialCovs} (not smoothed), or \code{NULL}.
 #' @param rescale Logical. Center and scale each smoothed layer (\code{terra::scale})? Default: \code{TRUE}.
 #'
 #' @details
@@ -31,18 +30,15 @@
 #' location), which can change the estimates considerably: report the kernel (\code{attr(, "smooth_sd")}) with
 #' the results.
 #'
-#' @return \code{spatialCovs} with smoothed habitat layers (names kept, barrier unchanged, including its
-#'   \code{"barLangevin"} attribute), with attribute \code{"smooth_sd"} (the kernel sd).
+#' @return \code{spatialCovs} with smoothed layers (names kept), with attribute \code{"smooth_sd"}
+#'   (the kernel sd).
 #' @seealso \code{\link{checkFit}}
 #' @export
-smoothCovs <- function(spatialCovs, sd, barrier = NULL, rescale = TRUE) {
-  if (!is.list(spatialCovs) || !all(sapply(spatialCovs, inherits, "SpatRaster"))) stop("'spatialCovs' must be a list of SpatRaster objects.")
+smoothCovs <- function(spatialCovs, sd, rescale = TRUE) {
+  spatialCovs <- .as_cov_list(spatialCovs)
   if (missing(sd) || !is.numeric(sd) || length(sd) != 1 || !is.finite(sd) || sd <= 0)
     stop("'sd' (the kernel standard deviation, map units) must be a single positive number.")
-  if (!is.null(barrier) && !(barrier %in% names(spatialCovs))) stop(sprintf("Barrier layer '%s' not found in spatialCovs.", barrier))
-  lay <- setdiff(names(spatialCovs), barrier)
-  if (!length(lay)) stop("No habitat layers to smooth.")
-  for (nm in lay) {
+  for (nm in names(spatialCovs)) {
     r <- spatialCovs[[nm]]
     k <- terra::focalMat(r, sd, "Gauss")
     out <- terra::focal(r, k, fun = "sum", na.rm = TRUE) / terra::focal(r * 0 + 1, k, fun = "sum", na.rm = TRUE)
@@ -57,7 +53,7 @@ smoothCovs <- function(spatialCovs, sd, barrier = NULL, rescale = TRUE) {
 #' Remove observations inside the barrier that the error distribution cannot explain, and (optionally) trim poorly located track ends
 #'
 #' @param data A \code{dataLangevin} object.
-#' @param barrier Optional barrier raster (signed distance, positive = allowed), e.g. \code{spatialCovs$barrier}.
+#' @param barrier Optional barrier: the signed distance field of \code{\link{prepBarrier}} (positive = allowed).
 #'   If given, observations inside the barrier whose error distribution puts less than \code{minSupport} within
 #'   \code{tolerance} of the allowed area are removed (see Details). Default: \code{NULL} (none removed).
 #' @param minSupport Smallest probability that the observation error distribution of an observation inside the

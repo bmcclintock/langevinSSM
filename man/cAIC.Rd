@@ -17,7 +17,7 @@ cAIC(
 
 \item{data}{A \code{dataLangevin} object used to fit the model.}
 
-\item{spatialCovs}{A list of named \code{\link[terra]{SpatRaster-class}} objects containing the spatial covariates.}
+\item{spatialCovs}{The spatial covariates used to fit the model (a named list, see \code{\link{fitLangevin}}); the habitat terms are computed with the formula of the fit.}
 
 \item{nSims}{Integer. The number of Rademacher vectors used for Hutchinson's trace estimator (if the exact sparse inverse fails). Default: 200.}
 

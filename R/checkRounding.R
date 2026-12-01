@@ -41,7 +41,7 @@ checkRounding <- function(fit, data, spatialCovs, ncores = getOption("langevinSS
   m1 <- as.matrix(fit$estimates$random$mu$est[, c("mu.x", "mu.y")])
   f1 <- fit$objective
   g1 <- .fit_max_grad(fit, data, spatialCovs, ncores)
-  fn <- .refit(fit[c("conditions", "par")], data, spatialCovs, getPar(fit), ncores = ncores, add_order = alt,
+  fn <- .refit(fit[c("conditions", "par", "barrier")], data, spatialCovs, getPar(fit), ncores = ncores, add_order = alt,
                foldGuard = if (is.null(fit$conditions$foldGuard)) TRUE else fit$conditions$foldGuard)
   m2 <- as.matrix(fn$estimates$random$mu$est[, c("mu.x", "mu.y")])
   gn <- .fit_max_grad(fn, data, spatialCovs, ncores)

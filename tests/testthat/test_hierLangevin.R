@@ -35,9 +35,9 @@ make_mock_fit <- function(id, param_names, mu_vals, sd_val = 0.1, barrier = NULL
 # Setup a valid list of 3 mock individual fits, explicitly including barrier/sf metadata
 p_names <- c("beta_cov1", "log_sigma", "log_gamma")
 valid_fit_list <- list(
-  ind_1 = make_mock_fit("ind_1", p_names, c(-1.0, 1.5, -0.5), barrier = "coast", lambda = 100, scaleFactor = 1000),
-  ind_2 = make_mock_fit("ind_2", p_names, c(-1.2, 1.6, -0.4), barrier = "coast", lambda = 100, scaleFactor = 1000),
-  ind_3 = make_mock_fit("ind_3", p_names, c(-0.8, 1.4, -0.6), barrier = "coast", lambda = 100, scaleFactor = 1000)
+  ind_1 = make_mock_fit("ind_1", p_names, c(-1.0, 1.5, -0.5), barrier = TRUE, lambda = 100, scaleFactor = 1000),
+  ind_2 = make_mock_fit("ind_2", p_names, c(-1.2, 1.6, -0.4), barrier = TRUE, lambda = 100, scaleFactor = 1000),
+  ind_3 = make_mock_fit("ind_3", p_names, c(-0.8, 1.4, -0.6), barrier = TRUE, lambda = 100, scaleFactor = 1000)
 )
 
 
@@ -71,7 +71,7 @@ test_that("hierLangevin detects structural base mismatches between Stage I fits"
 
   # Mismatch: Different parameter names
   bad_names_list <- valid_fit_list
-  bad_names_list$ind_2 <- make_mock_fit("ind_2", c("beta_cov2", "log_sigma", "log_gamma"), c(-1,1,1), barrier = "coast", lambda = 100, scaleFactor = 1000)
+  bad_names_list$ind_2 <- make_mock_fit("ind_2", c("beta_cov2", "log_sigma", "log_gamma"), c(-1,1,1), barrier = TRUE, lambda = 100, scaleFactor = 1000)
   expect_error(
     hierLangevin(bad_names_list),
     "parameter names for individual 'ind_2' do not match"
@@ -89,12 +89,18 @@ test_that("hierLangevin detects structural base mismatches between Stage I fits"
 
 test_that("hierLangevin strictly enforces identical barrier, lambda, and scaleFactor arguments", {
 
-  # Alter the barrier name
+  # No barrier for one individual
   bad_barrier <- valid_fit_list
-  bad_barrier$ind_2$conditions$barrier <- "different_coast"
+  bad_barrier$ind_2$conditions$barrier <- NULL
+  expect_error(hierLangevin(bad_barrier), "lambda mode")
+  # A different barrier raster
+  bad_barrier <- valid_fit_list
+  bad_barrier$ind_1$signatures$barrier <- c(1, 2)
+  bad_barrier$ind_2$signatures$barrier <- c(1, 3)
+  bad_barrier$ind_3$signatures$barrier <- c(1, 2)
   expect_error(
     hierLangevin(bad_barrier),
-    "Barrier argument for individual 'ind_2' does not match individual 'ind_1'"
+    "The barrier of individual 'ind_2' does not match individual 'ind_1'"
   )
 
   # Alter the lambda penalty
@@ -147,7 +153,7 @@ test_that("hierLangevin successfully optimizes and transfers metadata", {
   expect_type(fit$objective, "double")
 
   # Verify metadata was properly grabbed from ind_1 and stored for downstream functions (e.g. getUD)
-  expect_equal(fit$conditions$barrier, "coast")
+  expect_true(fit$conditions$barrier)
   expect_equal(fit$conditions$lambda, 100)
   expect_equal(fit$conditions$scaleFactor, 1000)
 
@@ -187,10 +193,10 @@ make_lambda_fit <- function(id, lam_nat, sf = 1, mode = "estimate", se = 0.1, be
     pn <- c("beta_cov1", "log_sigma", "log_gamma", "log_lambda")
     # working scale (coordinates / scaleFactor): log_sigma - log(sf), log_lambda + 2 log(sf)
     f <- make_mock_fit(id, pn, c(beta, 1.5 - log(sf), -0.5, log(lam_nat) + 2 * log(sf)), sd_val = se,
-                       barrier = "coast", lambda = lam_nat, scaleFactor = sf)
+                       barrier = TRUE, lambda = lam_nat, scaleFactor = sf)
     f$covariance$working["log_lambda", "log_lambda"] <- lse^2
   } else {
-    f <- make_mock_fit(id, p_names, c(beta, 1.5 - log(sf), -0.5), sd_val = se, barrier = "coast",
+    f <- make_mock_fit(id, p_names, c(beta, 1.5 - log(sf), -0.5), sd_val = se, barrier = TRUE,
                        lambda = if (mode == "tied") Inf else lam_nat, scaleFactor = sf)
   }
   f$conditions$lambda_mode <- mode
@@ -254,10 +260,14 @@ test_that("getUD and regionProb integrate over the pooled lambda of a hierLangev
   cov1 <- terra::init(r, "y") / 30; names(cov1) <- "cov1"
   # signed distance to a vertical coast at x = 10 (restricted side: x < 10)
   bar <- terra::init(r, "x") - 10; names(bar) <- "coast"; attr(bar, "barLangevin") <- TRUE
-  covs <- list(cov1 = cov1, coast = bar)
+  covs <- list(cov1 = cov1)
   lam <- c(0.005, 0.02, 0.08)
   fl <- setNames(lapply(1:3, function(i) make_lambda_fit(paste0("ind_", i), lam[i], beta = c(-1, -1.2, -0.8)[i], lse = 0.05)), paste0("ind_", 1:3))
-  fl <- lapply(fl, function(f) { f$signatures <- list(covs = langevinSSM:::get_covs_signature(covs)); f })
+  fl <- lapply(fl, function(f) {
+    f$signatures <- list(covs = langevinSSM:::get_covs_signature(covs), barrier = langevinSSM:::.barrier_signature(bar))
+    f$barrier <- terra::wrap(bar)
+    f
+  })
   h <- hierLangevin(fl, silent = TRUE)
   ud <- suppressMessages(getUD(covs, h, individual = "all", nSims = 20, log = FALSE, plot = FALSE, show_progress = FALSE))
   land <- terra::ifel(bar <= 0, 1, 0)
@@ -276,7 +286,7 @@ test_that("getUD and regionProb integrate over the pooled lambda of a hierLangev
   expect_equal(rp[["ID_ind_1"]]$Point_Estimate, use_land[1], tolerance = 1e-8, ignore_attr = TRUE)
   expect_true(is.finite(rp[["Population"]]$Point_Estimate))
   # manual lambda = "estimate" without a pooled fit is rejected
-  expect_error(getUD(covs, beta = 1, barrier = "coast", lambda = "estimate", plot = FALSE), "only supported for hierLangevin")
+  expect_error(getUD(covs, beta = 1, barrier = bar, lambda = "estimate", plot = FALSE), "only supported for hierLangevin")
 })
 
 test_that("hierLangevin pools movement parameters only by default, allowing different observation models", {
@@ -287,7 +297,7 @@ test_that("hierLangevin pools movement parameters only by default, allowing diff
     dimnames(S) <- list(nm, nm)
     structure(list(estimates = list(working = data.frame(Estimate = c(vals, rep(0.1, length(obs))), row.names = nm)),
                    covariance = list(working = S),
-                   conditions = list(model = "underdamped", ids = id, barrier = "coast", lambda = 100, scaleFactor = 1000)),
+                   conditions = list(model = "underdamped", ids = id, barrier = TRUE, lambda = 100, scaleFactor = 1000)),
               class = "fitLangevin")
   }
   fl <- list(a = mk("a", c("l_psi", "l_tau", "l_df"), c(-1.0, 1.5, -0.5)),

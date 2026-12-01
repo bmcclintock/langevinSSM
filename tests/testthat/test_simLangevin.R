@@ -308,51 +308,51 @@ get_barrier_covs <- function() {
   hab <- terra::rast(nrows = 40, ncols = 40, ext = c(-1000, 1000, -1000, 1000))
   terra::values(hab) <- terra::yFromCell(hab, seq_len(terra::ncell(hab))) / 1000
   names(hab) <- "habitat"
-  list(habitat = hab, coast_barrier = bar)
+  list(habitat = hab, bar = bar)
 }
 
 test_that("simLangevin defaults to lambda = 'tied' and stores it as a hard wall", {
   expect_identical(formals(langevinSSM:::simLangevin.default)$lambda, "tied")
-  covs <- get_barrier_covs()
+  cb <- get_barrier_covs(); covs <- cb["habitat"]; bar <- cb$bar
   set.seed(1)
-  sim <- suppressMessages(simLangevin(par = get_valid_par(), spatialCovs = covs, barrier = "coast_barrier",
+  sim <- suppressMessages(simLangevin(par = get_valid_par(), spatialCovs = covs, barrier = bar,
                                       obsPerAnimal = 50, initialPosition = c(0, 0)))
   expect_identical(attr(sim, "lambda"), "tied")
   # a tied wall is not rescaled by subsampling
   set.seed(1)
-  sim_sub <- suppressMessages(simLangevin(par = get_valid_par(), spatialCovs = covs, barrier = "coast_barrier",
+  sim_sub <- suppressMessages(simLangevin(par = get_valid_par(), spatialCovs = covs, barrier = bar,
                                           obsPerAnimal = 50, initialPosition = c(0, 0),
                                           subSample = list(samplingRate = 5, propMissing = 0)))
   expect_identical(attr(sim_sub, "lambda"), "tied")
   # a numeric lambda is still stored (and rescaled when subsampled)
   set.seed(1)
-  sim_num <- suppressMessages(simLangevin(par = get_valid_par(), spatialCovs = covs, barrier = "coast_barrier",
+  sim_num <- suppressMessages(simLangevin(par = get_valid_par(), spatialCovs = covs, barrier = bar,
                                           lambda = 2, obsPerAnimal = 50, initialPosition = c(0, 0)))
   expect_equal(attr(sim_num, "lambda"), 2)
-  expect_error(simLangevin(par = get_valid_par(), spatialCovs = covs, barrier = "coast_barrier", lambda = "hard",
+  expect_error(simLangevin(par = get_valid_par(), spatialCovs = covs, barrier = bar, lambda = "hard",
                            obsPerAnimal = 10, initialPosition = c(0, 0)), "tied")
 })
 
 test_that("tied simulation equals a fixed simulation at the exact stability limit", {
-  covs <- get_barrier_covs()
+  cb <- get_barrier_covs(); covs <- cb["habitat"]; bar <- cb$bar
   p <- get_valid_par()
   lam <- langevinSSM:::.stability_limit("underdamped", p$sigma, p$gamma, 0.01)
   set.seed(7)
-  s_tied <- suppressMessages(simLangevin(par = p, spatialCovs = covs, barrier = "coast_barrier",
+  s_tied <- suppressMessages(simLangevin(par = p, spatialCovs = covs, barrier = bar,
                                          obsPerAnimal = 200, timeStep = 0.01, initialPosition = c(-550, 0)))
   set.seed(7)
-  s_fix <- suppressMessages(simLangevin(par = p, spatialCovs = covs, barrier = "coast_barrier", lambda = lam,
+  s_fix <- suppressMessages(simLangevin(par = p, spatialCovs = covs, barrier = bar, lambda = lam,
                                         obsPerAnimal = 200, timeStep = 0.01, initialPosition = c(-550, 0)))
   expect_equal(s_tied$mu.x, s_fix$mu.x)
   expect_equal(s_tied$mu.y, s_fix$mu.y)
 })
 
 test_that("getUD treats lambda = 'tied' as a hard wall (zero use of the restricted zone)", {
-  covs <- get_barrier_covs()
-  ud_t <- getUD(covs, beta = 0.5, barrier = "coast_barrier", lambda = "tied", log = TRUE, plot = FALSE)
-  ud_i <- getUD(covs, beta = 0.5, barrier = "coast_barrier", lambda = Inf, log = TRUE, plot = FALSE)
+  cb <- get_barrier_covs(); covs <- cb["habitat"]; bar <- cb$bar
+  ud_t <- getUD(covs, beta = 0.5, barrier = bar, lambda = "tied", log = TRUE, plot = FALSE)
+  ud_i <- getUD(covs, beta = 0.5, barrier = bar, lambda = Inf, log = TRUE, plot = FALSE)
   v_t <- terra::values(ud_t[["log_UD"]][[1]])[, 1]
   expect_equal(v_t, terra::values(ud_i[["log_UD"]][[1]])[, 1])
-  land <- terra::values(covs$coast_barrier)[, 1] <= 0
+  land <- terra::values(bar)[, 1] <= 0
   expect_true(all(is.na(v_t[land])))
 })

@@ -70,8 +70,8 @@ terra::values(coast_barrier) <- ifelse(terra::crds(coast_barrier)[, "x"]
 names(coast_barrier) <- "coast_barrier"
 exampleCovs_barrier <- exampleCovs
 maskBuff <- maskBuffer(coast_barrier,bufferCells=1)
-exampleCovs_barrier$coast_barrier <- prepBarrier(maskBuff)
-exampleCovs_barrier$d2coast <- exampleCovs_barrier$coast_barrier
+sdf <- prepBarrier(maskBuff)
+exampleCovs_barrier$d2coast <- sdf
 
 # add a beta coefficient for the barrier to the parameter list
 par_barrier <- examplePar
@@ -82,7 +82,7 @@ set.seed(10,kind="Mersenne-Twister",normal.kind="Inversion")
 simDat_barrier <- simLangevin(par = par_barrier,
                               nbAnimals = 3,lambda=4,
                               spatialCovs = exampleCovs_barrier,
-                              barrier = "coast_barrier",
+                              barrier = sdf,
                               measurementError = list(smaj.sd = 1.5,
                                                       smin.sd = 0.75,
                                                       eor.lim = c(0,180)))
@@ -90,6 +90,7 @@ simDat_barrier <- simLangevin(par = par_barrier,
 # Both simLangevin and fitLangevin use the "tied" hard-wall barrier by default
 fit_barrier <- fitLangevin(data = simDat_barrier,
                            spatialCovs = exampleCovs_barrier,
+                           barrier = sdf,
                            silent = TRUE)
 fit_barrier
 

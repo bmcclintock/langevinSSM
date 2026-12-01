@@ -7,7 +7,7 @@
 #'
 #' @param fit A \code{fitLangevin} object.
 #' @param data The \code{dataLangevin} object used to fit the model.
-#' @param spatialCovs The list of spatial covariates (including the barrier, if any) used to fit the model.
+#' @param spatialCovs The spatial covariates used to fit the model (the barrier is taken from \code{fit}).
 #' @param jumps Logical. Run the jump test (two extra objective evaluations per parameter)? Default: \code{TRUE}.
 #' @param ncores Number of threads (OpenMP) used to evaluate the objective for the checks (the result does not
 #'   depend on it). Default: the value used for the fit, \code{fit$conditions$ncores}.
@@ -150,6 +150,7 @@ checkFit <- function(fit, data, spatialCovs, jumps = TRUE, ncores = fit$conditio
   # --- rebuild the objective at the estimate ---------------------------------------------------------
   ncores <- if (is.null(ncores)) 1L else .check_ncores(ncores)
   old <- .set_tmb_threads(ncores); on.exit(.restore_tmb_threads(old), add = TRUE)
+  spatialCovs <- .as_cov_list(spatialCovs)
   obj <- .make_obj(fit, data, spatialCovs)
   on.exit(try(TMB::FreeADFun(obj), silent = TRUE), add = TRUE)
   x <- fit$par[names(fit$par) %in% unique(names(obj$par))]
@@ -228,8 +229,8 @@ checkFit <- function(fit, data, spatialCovs, jumps = TRUE, ncores = fit$conditio
   ## the path stays in the allowed area and the observation gets a large residual (rejected as an outlier). Only
   ## the first is a problem; which one happened shows in the fitted path at that time step.
   inside <- NULL; outliers <- NULL; inside_tab <- NULL
-  if (!is.null(cond$barrier) && cond$barrier %in% names(spatialCovs)) {
-    bar <- spatialCovs[[cond$barrier]]
+  if (!is.null(cond$barrier)) {
+    bar <- .fit_barrier(fit)
     inside <- .inside_rows(data, bar, minSupport, fit)
     tol <- attr(inside, "tolerance")
     if (length(inside)) {

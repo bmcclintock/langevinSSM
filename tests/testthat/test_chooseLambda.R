@@ -8,12 +8,18 @@ make_cl_covs <- function() {
   cov1 <- r
   terra::values(cov1) <- xy[, 2] / 1000
   cov1 <- terra::scale(cov1); names(cov1) <- "cov1"
-  list(cov1 = cov1, barrier = bar)
+  list(cov1 = cov1)
 }
+make_cl_bar <- function() {
+  r <- terra::rast(nrows = 60, ncols = 60, ext = c(-3000, 3000, -3000, 3000))
+  terra::values(r) <- ifelse(terra::xFromCell(r, seq_len(terra::ncell(r))) >= -2000, 1, 0)
+  suppressMessages(prepBarrier(r))
+}
+cl_bar <- make_cl_bar()
 
 make_cl_data <- function(covs, n = 40, seed = 1) {
   set.seed(seed)
-  suppressMessages(simLangevin(model = "underdamped", spatialCovs = covs, barrier = "barrier",
+  suppressMessages(simLangevin(model = "underdamped", spatialCovs = covs, barrier = cl_bar,
                                par = list(beta = 0.5, sigma = 30, gamma = 0.5), timeStep = 1,
                                obsPerAnimal = n, nbAnimals = 2,
                                measurementError = list(smaj.sd = 30, smin.sd = 10, eor.lim = c(0, 180)),
@@ -21,7 +27,7 @@ make_cl_data <- function(covs, n = 40, seed = 1) {
 }
 
 fit_cl <- function(dat, covs, lambda, ...) {
-  suppressWarnings(suppressMessages(fitLangevin(dat, spatialCovs = covs, barrier = "barrier", lambda = lambda,
+  suppressWarnings(suppressMessages(fitLangevin(dat, spatialCovs = covs, barrier = cl_bar, lambda = lambda,
                                                 par = list(beta = 0.5, sigma = 30, gamma = 0.5), scaleFactor = 100, ...)))
 }
 
@@ -39,7 +45,9 @@ test_that("chooseLambda returns the largest repeatable grid value below the stab
   # maxDepth: values whose starting path goes deeper into the barrier are passed over
   cl2 <- chooseLambda(pilot, dat, covs, ncores = 2, maxDepth = -Inf, verbose = FALSE)
   expect_equal(cl2$lambda, cl$lambda)                                     # none shallow enough: the largest repeatable
-  expect_error(chooseLambda(pilot, dat, covs["cov1"], verbose = FALSE), "no barrier")
+  nobar <- suppressWarnings(suppressMessages(fitLangevin(dat, spatialCovs = covs, calcSE = FALSE,
+                                                          par = list(beta = 0.5, sigma = 30, gamma = 0.5), scaleFactor = 100)))
+  expect_error(chooseLambda(nobar, dat, covs, verbose = FALSE), "no barrier")
 })
 
 test_that("checkRounding refits with the terms of the likelihood added in another order", {
@@ -67,7 +75,7 @@ test_that("variogram start values stay sensible when the nominal errors are much
 test_that("variogram start values do not trade the measurement error for an unresolvable oscillation", {
   covs <- make_cl_covs()
   set.seed(105)
-  dat <- suppressMessages(simLangevin(model = "underdamped", spatialCovs = covs, barrier = "barrier",
+  dat <- suppressMessages(simLangevin(model = "underdamped", spatialCovs = covs, barrier = cl_bar,
                                       par = list(beta = 0.5, sigma = 30, gamma = 0.5), timeStep = 1,
                                       obsPerAnimal = 200, nbAnimals = 2,
                                       measurementError = list(smaj.sd = 30, smin.sd = 10, eor.lim = c(0, 180)),

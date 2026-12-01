@@ -21,7 +21,7 @@ checkFit(
 
 \item{data}{The \code{dataLangevin} object used to fit the model.}
 
-\item{spatialCovs}{The list of spatial covariates (including the barrier, if any) used to fit the model.}
+\item{spatialCovs}{The spatial covariates used to fit the model (the barrier is taken from \code{fit}).}
 
 \item{jumps}{Logical. Run the jump test (two extra objective evaluations per parameter)? Default: \code{TRUE}.}
 

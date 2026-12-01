@@ -4,23 +4,21 @@
 \alias{smoothCovs}
 \title{Smooth habitat covariates}
 \usage{
-smoothCovs(spatialCovs, sd, barrier = NULL, rescale = TRUE)
+smoothCovs(spatialCovs, sd, rescale = TRUE)
 }
 \arguments{
-\item{spatialCovs}{List of \code{\link[terra]{SpatRaster-class}} covariates, as for \code{\link{fitLangevin}}.}
+\item{spatialCovs}{Covariates, as for \code{\link{fitLangevin}} (a named list of \code{SpatRaster} objects).}
 
 \item{sd}{Standard deviation of the Gaussian kernel (map units), the same for all habitat layers.}
-
-\item{barrier}{Name of the barrier layer in \code{spatialCovs} (not smoothed), or \code{NULL}.}
 
 \item{rescale}{Logical. Center and scale each smoothed layer (\code{terra::scale})? Default: \code{TRUE}.}
 }
 \value{
-\code{spatialCovs} with smoothed habitat layers (names kept, barrier unchanged, including its
-  \code{"barLangevin"} attribute), with attribute \code{"smooth_sd"} (the kernel sd).
+\code{spatialCovs} with smoothed layers (names kept), with attribute \code{"smooth_sd"}
+  (the kernel sd).
 }
 \description{
-Smooths every habitat layer of \code{spatialCovs} (but not the barrier) with a Gaussian kernel of standard
+Smooths every habitat layer of \code{spatialCovs} with a Gaussian kernel of standard
 deviation \code{sd} and re-scales the layers. Smoothing is a modelling choice (the spatial scale at which
 animals respond to the habitat), not a routine step: it is usually not needed for a stable fit, and it changes
 the meaning of the habitat coefficients.

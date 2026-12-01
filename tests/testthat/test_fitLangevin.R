@@ -778,7 +778,9 @@ test_that("fitLangevin pushes latent locations out of restricted barrier zones",
   r <- terra::rast(nrows = 20, ncols = 20, ext = c(-100, 200, -100, 200))
   terra::values(r) <- ifelse(terra::crds(r)[, "x"] >= 50, 1, 0)
   names(r) <- "coast_barrier"
-  spatialCovs <- list(coast_barrier = suppressMessages(prepBarrier(r)))
+  bar <- suppressMessages(prepBarrier(r))
+  flat <- r; terra::values(flat) <- 0; names(flat) <- "flat"
+  spatialCovs <- list(flat = flat)
 
   # create track data
   # Obs 3 is deliberately placed deep in the restricted zone (x = 30)
@@ -808,6 +810,8 @@ test_that("fitLangevin pushes latent locations out of restricted barrier zones",
       data = df,
       model = "overdamped",
       spatialCovs = spatialCovs,
+      barrier = bar,
+      barrierOnset = 0, # quadratic wall from the boundary
       par = init_par,
       map = m,
       lambda = 100, # Strong boundary penalty
@@ -937,16 +941,16 @@ test_that("lambda = 'tied' (default) ties lambda to the stability limit at each 
                    x.err = c(1, 1, 20, 1, 1), y.err = c(1, 1, 20, 1, 1), smaj = NA, smin = NA, eor = NA, lc = as.factor("G"))
   attr(df, "time.unit") <- "hours"; class(df) <- c("dataLangevin", "data.frame")
   m <- list(beta = factor(NA), sigma = factor(NA))
-  fit <- suppressMessages(suppressWarnings(fitLangevin(data = df, model = "overdamped", spatialCovs = list(cov1 = cov1, coast_barrier = bar),
-           barrier = "coast_barrier", par = list(beta = 0.1, sigma = 5), map = m, silent = TRUE, calcSE = FALSE)))
+  fit <- suppressMessages(suppressWarnings(fitLangevin(data = df, model = "overdamped", spatialCovs = list(cov1 = cov1),
+           barrier = bar, par = list(beta = 0.1, sigma = 5), map = m, silent = TRUE, calcSE = FALSE)))
   expect_identical(fit$conditions$lambda_mode, "tied")
   expect_true(is.infinite(fit$conditions$lambda))
   # reported lambda is the limit at the median step (1 hour): 2 / (sigma^2 * 1)
   expect_equal(fit$conditions$lambda_report, 2 / 25, tolerance = 1e-8)
   # the latent location is pushed back to the allowed side
   expect_true(fit$estimates$random$mu$est$mu.x[3] >= 49)
-  expect_error(suppressMessages(fitLangevin(data = df, model = "overdamped", spatialCovs = list(cov1 = cov1, coast_barrier = bar),
-           barrier = "coast_barrier", par = list(beta = 0.1, sigma = 5), map = m, lambda = "hard")), "should be one of")
+  expect_error(suppressMessages(fitLangevin(data = df, model = "overdamped", spatialCovs = list(cov1 = cov1),
+           barrier = bar, par = list(beta = 0.1, sigma = 5), map = m, lambda = "hard")), "should be one of")
 })
 
 test_that(".stability_limit matches the spectral-radius-one boundary", {
@@ -976,8 +980,8 @@ test_that("fitLangevin(lambda = NULL) picks up a tied simLangevin attribute", {
   attr(df, "time.unit") <- "hours"; class(df) <- c("dataLangevin", "data.frame")
   attr(df, "lambda") <- "tied"
   m <- list(beta = factor(NA), sigma = factor(NA))
-  fit <- suppressMessages(suppressWarnings(fitLangevin(data = df, model = "overdamped", spatialCovs = list(cov1 = cov1, coast_barrier = bar),
-           barrier = "coast_barrier", par = list(beta = 0.1, sigma = 5), map = m, lambda = NULL, silent = TRUE, calcSE = FALSE)))
+  fit <- suppressMessages(suppressWarnings(fitLangevin(data = df, model = "overdamped", spatialCovs = list(cov1 = cov1),
+           barrier = bar, par = list(beta = 0.1, sigma = 5), map = m, lambda = NULL, silent = TRUE, calcSE = FALSE)))
   expect_identical(fit$conditions$lambda_mode, "tied")
 })
 

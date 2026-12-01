@@ -7,7 +7,7 @@
 #'   a pilot fit without the barrier (\code{lambda = 0}). Its other settings (barrier, barrier onset, interpolation,
 #'   \code{scaleFactor}, \code{inner.control}, ...) are used for the evaluations.
 #' @param data The \code{dataLangevin} object to be fitted (e.g. after \code{\link{trimTracks}}).
-#' @param spatialCovs The covariates, including the barrier.
+#' @param spatialCovs The spatial covariates used to fit \code{fit} (the barrier is taken from \code{fit}).
 #' @param mult Multiples of the stability limit of the longest time step to evaluate. Default:
 #'   \code{c(0.8, 0.4, 0.2, 0.1, 0.05)}.
 #' @param ncores Threads (OpenMP) for the evaluations (the result does not depend on it). Default:
@@ -44,16 +44,17 @@ chooseLambda <- function(fit, data, spatialCovs, mult = c(0.8, 0.4, 0.2, 0.1, 0.
                          objTol = 1e-4, pathTol = NULL, verbose = TRUE) {
   if (!inherits(fit, "fitLangevin")) stop("'fit' must be a fitLangevin object.")
   cd <- fit$conditions
-  if (is.null(cd$barrier) || !cd$barrier %in% names(spatialCovs)) stop("'fit' has no barrier in 'spatialCovs'.")
+  spatialCovs <- .as_cov_list(spatialCovs)
+  if (is.null(cd$barrier)) stop("'fit' has no barrier.")
   data <- class_dataLangevin(data)
-  bar <- spatialCovs[[cd$barrier]]
+  bar <- .fit_barrier(fit)
   if (is.null(pathTol)) pathTol <- 1e-3 * terra::res(bar)[1]
   p <- getPar(fit)
   limit <- .stability_limit(cd$model, p$sigma, p$gamma, max(data$dt[data$dt > 0]))
   par <- p[setdiff(names(p), c("mu", "vel", "lambda"))]
   if (!is.null(par$beta)) par$beta[] <- 0
   if (all(c("mu.x_pr", "mu.y_pr") %in% names(data))) par$mu <- cbind(data$mu.x_pr, data$mu.y_pr)
-  fit0 <- fit[c("conditions", "par")]
+  fit0 <- fit[c("conditions", "par", "barrier")]
   at_start <- function(lam, order) {
     r <- try(.refit(fit0, data, spatialCovs, par, ncores = ncores, add_order = order, lambda = lam, foldGuard = FALSE,
                     calcSE = FALSE, control = list(iter.max = 0, eval.max = 1)), silent = TRUE)

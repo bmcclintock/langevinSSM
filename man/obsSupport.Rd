@@ -16,8 +16,7 @@ obsSupport(
 \arguments{
 \item{data}{A \code{dataLangevin} object.}
 
-\item{barrier}{The barrier: the signed distance raster of \code{\link{prepBarrier}} (e.g.
-\code{spatialCovs$barrier}), a binary mask (1 = allowed) or polygons (with \code{template} and
+\item{barrier}{The barrier: the signed distance raster of \code{\link{prepBarrier}}, a binary mask (1 = allowed) or polygons (with \code{template} and
 \code{restricted}), as for \code{\link{prepBarrier}}.}
 
 \item{obsError}{The observation error model: a \code{fitLangevin} object (its estimates), an \code{\link{obsError}}

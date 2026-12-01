@@ -22,7 +22,7 @@
 
 \item{data}{The \code{dataLangevin} object originally used to fit the model.}
 
-\item{spatialCovs}{The list of \code{SpatRaster} objects originally used to fit the model.}
+\item{spatialCovs}{The spatial covariates used to fit the model (a named list, see \code{\link{fitLangevin}}); the habitat terms are computed with the formula of the fit.}
 
 \item{method}{Character string specifying the OSA method for noisy data. See \code{\link[TMB]{oneStepPredict}}. If \code{NULL} (the default), the method depends on the observation distribution of the fitted model: \code{"oneStepGaussianOffMode"} for \code{obs_dist = "Gaussian"}, and \code{"oneStepGeneric"} for \code{obs_dist = "t"} or \code{"Huber"}.
 The Gaussian methods (\code{"oneStepGaussianOffMode"}, \code{"oneStepGaussian"}, \code{"fullGaussian"}) assume that the one-step predictive distribution of each observation is Gaussian. This is not true for t-distributed measurement error: the residuals then have inflated variance and the wrong tail shape, so goodness-of-fit tests reject even a correctly specified model. A warning is issued if one of these methods is requested for a t model.

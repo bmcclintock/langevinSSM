@@ -17,7 +17,7 @@ regionProb(
 \arguments{
 \item{fit}{A \code{fitLangevin} or \code{hierLangevin} object to supply the covariance matrix.}
 
-\item{spatialCovs}{List of \code{\link[terra]{SpatRaster}} spatial covariates used to fit the model.}
+\item{spatialCovs}{The spatial covariates used to fit the model (a named list, see \code{\link{fitLangevin}}); the habitat terms are computed with the formula of the fit.}
 
 \item{mask}{A \code{\link[terra]{SpatRaster}} with 1s in the region of interest and NAs/0s elsewhere.}
 

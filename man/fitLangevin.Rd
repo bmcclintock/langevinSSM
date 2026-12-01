@@ -9,6 +9,7 @@ fitLangevin(
   model = c("underdamped", "overdamped"),
   obs_dist = c("Gaussian", "t", "Huber"),
   spatialCovs,
+  formula = NULL,
   barrier = NULL,
   par,
   lambda = "tied",
@@ -42,9 +43,11 @@ fitLangevin(
 
 \item{obs_dist}{The measurement error distribution: ``Gaussian'' (default), ``t'', or ``Huber'' (pseudo-Huber; see Details) for all observations, or a named character vector (or list) giving the distribution by error type and/or location quality class, e.g. \code{c(epar = "Huber", sderr = "Gaussian")} or \code{c(sderr = "Gaussian", B = "t")}. The names are those used by \code{\link{formatData}}: \code{"epar"} (observations with an error ellipse), \code{"sderr"} (observations with x- and y-axis standard errors), and the location classes (\code{"3"}, \code{"2"}, \code{"1"}, \code{"0"}, \code{"A"}, \code{"B"}, \code{"Z"}, \code{"G"}, \code{"GL"}). See ``Distributions and parameters by error type or location class'' in Details.}
 
-\item{spatialCovs}{List of named \code{\link[terra]{SpatRaster-class}} objects containing the spatial covariates.}
+\item{spatialCovs}{The spatial covariates: a named list of \code{\link[terra]{SpatRaster-class}} objects, one covariate per element (e.g., \code{list(bathy = bathy, d2c = d2c)}). A single-layer element is a static covariate; a multi-layer element is a dynamic covariate whose layers are the times (with \code{\link[terra]{time}} values). All covariates must be on the same spatial grid. The barrier is not a covariate and is given separately (\code{barrier}).}
 
-\item{barrier}{Character string. The name of the barrier in \code{spatialCovs} that is represented as a signed distance field (see \code{\link{prepBarrier}}). If provided, this raster is exclusively used for the barrier penalty and is not included in the habitat selection covariates. Default: \code{NULL} (no barrier).}
+\item{formula}{One-sided formula of the habitat terms, in the names of \code{spatialCovs}, e.g. \code{~ bathy + d2c} or \code{~ bathy + bathy^2}. Each term is a habitat covariate with its own coefficient (named \code{beta_<term>}). Terms can be functions of the covariates (e.g., \code{log(d2c)}, \code{I(bathy^2)}, \code{poly(bathy, 2)}) and interactions (\code{bathy:d2c}, \code{bathy * d2c}); they are evaluated on every cell (and time layer) of the covariates, so their gradients are those of the transformed surface. A power of a single term (\code{bathy^2}) is that power (as \code{I(bathy^2)}); \code{(bathy + d2c)^2} has its usual meaning (main effects and two-way interactions). \code{.} stands for all layers of \code{spatialCovs}. The intercept is dropped (the utilization distribution is normalized). Default: \code{NULL} (every layer of \code{spatialCovs}). Downstream functions use the formula of the fit and take the same \code{spatialCovs}.}
+
+\item{barrier}{The barrier: the signed distance field returned by \code{\link{prepBarrier}} (a one-layer \code{SpatRaster} on the grid of \code{spatialCovs}). It only gives the barrier penalty and is not a habitat covariate (it is not part of \code{spatialCovs} or \code{formula}). It is stored in the fit (\code{fit$barrier}), so functions that take the fit (e.g. \code{\link{checkFit}}, \code{\link{fixFolds}}, \code{\link{getUD}}, \code{\link{simLangevin}}) use it without it being given again. Default: \code{NULL} (no barrier).}
 
 \item{par}{List containing the initial values for the parameters. These can include state process parameters for the habitat selection coefficients (``beta''), the ``speed'' parameter (``sigma''), and, for the underdamped model, the friction coefficient (``gamma''). If \code{lambda = "estimate"}, \code{par} can also include the initial barrier strength (``lambda'', natural scale; default: the stability limit used by \code{lambda = "tied"} at the median time step, see \code{\link{initialValues}}), which can be fixed using \code{map = list(lambda = factor(NA))}. ``lambda'' cannot be included in \code{par} otherwise.
 Observation process parameters include a scaling factor to account for uncertainty in the Argos error ellipse (``psi''), the scale of the semi-major axis and the exponents of the semi-major and semi-minor axes of the error ellipse power law (``psi_maj'', ``b_maj'', ``b_min''), a scaling factor to account for uncertainty in the x- and y-axis errors for Argos least squares or GPS observations (``tau''), and a correlation term between the x- and y-axis errors for Argos least squares or GPS observations (``rho_o''). If (some) observations have \code{obs_dist = "t"}, observation process parameters also include the degrees of freedom (``df''). If (some) observations have \code{obs_dist = "Huber"}, they include the threshold (``k''). ``tau'', ``df'' and ``k'' can be shared or specified by error type and/or location class (see Details). All parameters are specified on their natural scale and are converted to working scale internally.
@@ -115,7 +118,8 @@ If the package was compiled without OpenMP support, \code{ncores} is ignored (se
 \item{estimates}{List containing point estimates and standard errors for the natural scale parameters (``natural''), the working scale parameters (``working''), and the random effects (``random''), where ``random'' is itself a list containing point estimates (``est'') and standard errors (``se'') for the true locations (``mu'') and/or the true velocities (``vel'').}
 \item{covariance}{List containing the covariance matrices for the natural scale parameters (``natural''), the working scale parameters (``working''), and, if \code{getJointPrecision=TRUE}, the joint covariance matrix for the random effects (``random''). If \code{hessian=TRUE}, it also returns the exact \code{hessian} matrix computed via automatic differentiation.}
 \item{conditions}{List containing the optimization settings}
-\item{signatures}{List containing lightweight fingerprints for \code{data} and \code{spatialCovs} to protect downstream functions}
+\item{signatures}{List containing lightweight fingerprints for \code{data}, \code{spatialCovs} and the barrier to protect downstream functions}
+\item{barrier}{The barrier (a packed \code{SpatRaster}, see \code{\link[terra]{wrap}}), or \code{NULL}}
 \item{tmb_setup}{Blueprint for reconstructing TMB objective function}
 }
 \description{
@@ -219,6 +223,11 @@ fit_od <- fitLangevin(data = exampleDat,
                       model = "overdamped",
                       spatialCovs = exampleCovs)
 
+# habitat formula: a subset of the covariates and a quadratic term
+fit_q <- fitLangevin(data = exampleDat,
+                     spatialCovs = exampleCovs,
+                     formula = ~ cov1 + cov1^2 + d2c)
+
 \dontrun{
 # simulating with a barrier and passing the penalty to fitLangevin
 
@@ -232,10 +241,10 @@ terra::values(coast_barrier) <- ifelse(terra::crds(coast_barrier)[, "x"]
                                  >= mean(terra::crds(coast_barrier)[, "x"]), 1, 0)
 names(coast_barrier) <- "coast_barrier"
 
-# convert mask to SDF and add to the spatial covariates list
+# convert mask to SDF (the barrier); distance to coast is a habitat covariate
+sdf <- prepBarrier(coast_barrier)
 exampleCovs_barrier <- exampleCovs
-exampleCovs_barrier$coast_barrier <- prepBarrier(coast_barrier)
-exampleCovs_barrier$d2coast <- exampleCovs_barrier$coast_barrier / 100
+exampleCovs_barrier$d2coast <- sdf / 100
 
 # add a beta coefficient for d2coast to the parameter list
 par_barrier <- par
@@ -246,15 +255,16 @@ set.seed(1,kind="Mersenne-Twister",normal.kind="Inversion")
 simDat_barrier <- simLangevin(par = par_barrier,
                               nbAnimals = 3,
                               spatialCovs = exampleCovs_barrier,
-                              barrier = "coast_barrier",
+                              barrier = sdf,
                               measurementError = list(smaj.sd = 1.5,
                                                       smin.sd = 0.75,
                                                       eor.lim = c(0,180)))
 
 # Because simDat_barrier is a simLangevin object, fitLangevin will automatically
-# detect and use the exact barrier penalty (lambda) that generated the data
+# detect and use the barrier penalty (lambda) that generated the data
 fit_barrier <- fitLangevin(data = simDat_barrier,
-                           spatialCovs = exampleCovs_barrier)
+                           spatialCovs = exampleCovs_barrier,
+                           barrier = sdf)
 
 plot(fit_barrier, data = simDat_barrier,
                   spatialCovs = exampleCovs_barrier,

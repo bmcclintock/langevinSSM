@@ -9,13 +9,19 @@ make_check_covs <- function(rough = FALSE) {
   set.seed(4)
   terra::values(cov1) <- xy[, 2] / 1000 + if (rough) stats::rnorm(nrow(xy), 0, 0.5) else 0
   cov1 <- terra::scale(cov1); names(cov1) <- "cov1"
-  list(cov1 = cov1, barrier = bar)
+  list(cov1 = cov1)
 }
+make_check_bar <- function() {
+  r <- terra::rast(nrows = 60, ncols = 60, ext = c(-3000, 3000, -3000, 3000))
+  terra::values(r) <- ifelse(terra::xFromCell(r, seq_len(terra::ncell(r))) >= -2000, 1, 0)
+  suppressMessages(prepBarrier(r))
+}
+ck_bar <- make_check_bar()
 
 # Argos-like error ellipses (no x.err), location classes from the ellipse size
 make_check_data <- function(covs, n = 40, seed = 1) {
   set.seed(seed)
-  d <- suppressMessages(simLangevin(model = "underdamped", spatialCovs = covs, barrier = "barrier",
+  d <- suppressMessages(simLangevin(model = "underdamped", spatialCovs = covs, barrier = ck_bar,
                                     par = list(beta = 0.5, sigma = 30, gamma = 0.5), timeStep = 1,
                                     obsPerAnimal = n, nbAnimals = 2,
                                     measurementError = list(smaj.sd = 30, smin.sd = 10, eor.lim = c(0, 180)),
@@ -26,7 +32,7 @@ make_check_data <- function(covs, n = 40, seed = 1) {
 
 # scaleFactor 100: working units of 100 m, so error ellipses are O(1) and eigTol = 1e-3 applies
 fit_check <- function(dat, covs, ...) {
-  suppressWarnings(suppressMessages(fitLangevin(dat, spatialCovs = covs, barrier = "barrier", lambda = 1e-4,
+  suppressWarnings(suppressMessages(fitLangevin(dat, spatialCovs = covs, barrier = ck_bar, lambda = 1e-4,
                                                 par = list(beta = 0.5, sigma = 30, gamma = 0.5), scaleFactor = 100, ...)))
 }
 
@@ -38,19 +44,18 @@ quiet_edge <- function(expr) {
                       message = function(m) if (grepl("close to the boundary relative to measurement error", conditionMessage(m))) invokeRestart("muffleMessage"))
 }
 
-test_that("smoothCovs smooths the habitat layers with the kernel given (barrier untouched)", {
+test_that("smoothCovs smooths the habitat layers with the kernel given", {
   rc <- make_check_covs(rough = TRUE)
-  sc <- smoothCovs(rc, sd = 300, barrier = "barrier")
+  sc <- smoothCovs(rc, sd = 300)
   expect_identical(attr(sc, "smooth_sd"), 300)
-  expect_true(isTRUE(attr(sc$barrier, "barLangevin")))
-  expect_equal(terra::values(sc$barrier), terra::values(rc$barrier))
+  expect_identical(names(sc), "cov1")
   expect_identical(names(sc$cov1), "cov1")
   d1 <- function(r) stats::sd(diff(terra::as.matrix(r, wide = TRUE)[30, ]), na.rm = TRUE)   # cell-to-cell variation
   expect_lt(d1(sc$cov1), d1(rc$cov1) / 3)
   expect_equal(stats::sd(terra::values(sc$cov1), na.rm = TRUE), 1, tolerance = 1e-6)    # re-scaled
-  expect_error(smoothCovs(rc, barrier = "barrier"), "'sd'")
-  expect_error(smoothCovs(rc, sd = -1, barrier = "barrier"), "'sd'")
-  expect_error(smoothCovs(rc, sd = 300, barrier = "nope"), "not found")
+  expect_error(smoothCovs(rc), "'sd'")
+  expect_error(smoothCovs(rc, sd = -1), "'sd'")
+  expect_error(smoothCovs(rc, sd = 300, barrier = ck_bar), "unused argument")
 })
 
 test_that("trimTracks does nothing with the defaults", {
@@ -62,7 +67,7 @@ test_that("trimTracks does nothing with the defaults", {
   expect_equal(nrow(attr(out, "trimmed")), 0)
   expect_equal(nrow(attr(out, "inside")), 0)
   expect_identical(nrow(trimTracks(dat, minSupport = 0.5, verbose = FALSE)), nrow(dat))   # no barrier: nothing removed
-  expect_error(trimTracks(dat, barrier = covs$barrier, minSupport = 2, verbose = FALSE), "'minSupport'")
+  expect_error(trimTracks(dat, barrier = ck_bar, minSupport = 2, verbose = FALSE), "'minSupport'")
 })
 
 test_that("trimTracks trims segment ends to anchor fixes", {
@@ -86,7 +91,7 @@ test_that("trimTracks removes observations inside the barrier that their error c
   bad <- ko[10]
   dat$x[bad] <- -2900; dat$y[bad] <- 0                                     # 900 m inside
   dat$smaj[bad] <- 100; dat$smin[bad] <- 50; dat$eor[bad] <- 0
-  out <- trimTracks(dat, barrier = covs$barrier, verbose = FALSE)
+  out <- trimTracks(dat, barrier = ck_bar, verbose = FALSE)
   expect_equal(nrow(attr(out, "inside")), 1)
   expect_lt(attr(out, "inside")$support, 0.01)
   expect_equal(attr(out, "inside")$depth, 900, tolerance = 0.05)
@@ -95,21 +100,21 @@ test_that("trimTracks removes observations inside the barrier that their error c
   expect_identical(as.character(out$id), as.character(dat$id))
   expect_true(is.na(out$x[bad]))
   # within the tolerance (the barrier onset of a fit, at least one cell) the fix counts as consistent
-  expect_identical(nrow(attr(trimTracks(dat, barrier = covs$barrier, tolerance = 1000, verbose = FALSE), "inside")), 0L)
+  expect_identical(nrow(attr(trimTracks(dat, barrier = ck_bar, tolerance = 1000, verbose = FALSE), "inside")), 0L)
 
   # the same fix with a 3 km error ellipse (east-west axis, eor = 90 degrees) reaches the water: kept
   wide <- dat; wide$smaj[bad] <- 3000; wide$smin[bad] <- 1000; wide$eor[bad] <- pi / 2
-  expect_identical(nrow(attr(trimTracks(wide, barrier = covs$barrier, verbose = FALSE), "inside")), 0L)
+  expect_identical(nrow(attr(trimTracks(wide, barrier = ck_bar, verbose = FALSE), "inside")), 0L)
   # ... unless the fitted error scale is small (power law scale psi_maj = 0.1)
-  expect_identical(nrow(attr(trimTracks(wide, barrier = covs$barrier, obsError = list(psi_maj = 0.1, psi = 0.1),
+  expect_identical(nrow(attr(trimTracks(wide, barrier = ck_bar, obsError = list(psi_maj = 0.1, psi = 0.1),
                                         verbose = FALSE), "inside")), 1L)
 
   # GPS-like fix with a nominal x.err: removed or kept according to tau
   gps <- dat; gps$smaj[bad] <- gps$smin[bad] <- gps$eor[bad] <- NA; gps$x.err[bad] <- gps$y.err[bad] <- 50000
-  expect_identical(nrow(attr(trimTracks(gps, barrier = covs$barrier, verbose = FALSE), "inside")), 0L)
-  expect_identical(nrow(attr(trimTracks(gps, barrier = covs$barrier, obsError = list(tau = c(0.002, 0.002)),
+  expect_identical(nrow(attr(trimTracks(gps, barrier = ck_bar, verbose = FALSE), "inside")), 0L)
+  expect_identical(nrow(attr(trimTracks(gps, barrier = ck_bar, obsError = list(tau = c(0.002, 0.002)),
                                         verbose = FALSE), "inside")), 1L)
-  expect_identical(nrow(attr(trimTracks(gps, barrier = covs$barrier, obsError = list(tau = c(0.002, 0.002)),
+  expect_identical(nrow(attr(trimTracks(gps, barrier = ck_bar, obsError = list(tau = c(0.002, 0.002)),
                                         minSupport = 0, verbose = FALSE), "inside")), 0L)
 })
 
@@ -400,13 +405,13 @@ test_that("checkFit separates observations the path is held next to from outlier
   expect_identical(chk$suspects$row[chk$suspects$cause == "inside"], bad)
   expect_equal(nrow(chk$outliers), 0)
   expect_true(chk$inside$held)
-  expect_gt(chk$inside$path_depth, terra::res(covs$barrier)[1])
+  expect_gt(chk$inside$path_depth, terra::res(ck_bar)[1])
   expect_true(any(grepl("held inside the barrier", chk$issues)))
   expect_output(print(chk), "1 held inside")
 
   # larger error and the tied wall: the path stays in the water and the fix is an outlier: a note, not a problem
   out <- dat; out$smaj[bad] <- 300; out$smin[bad] <- 200; out$eor[bad] <- 0
-  fit2 <- suppressWarnings(suppressMessages(fitLangevin(out, spatialCovs = covs, barrier = "barrier", lambda = "tied",
+  fit2 <- suppressWarnings(suppressMessages(fitLangevin(out, spatialCovs = covs, barrier = ck_bar, lambda = "tied",
                                                         par = list(beta = 0.5, sigma = 30, gamma = 0.5), scaleFactor = 100)))
   chk2 <- quiet_edge(checkFit(fit2, out, covs, jumps = FALSE, verbose = FALSE))
   expect_true(chk2$checks[["no_inside"]])
@@ -423,7 +428,7 @@ test_that("checkFit separates observations the path is held next to from outlier
   expect_output(print(chk2), "Outliers inside the barrier")
   expect_output(print(chk2), "do not affect the result")
   # trimTracks still finds it (it removes both kinds)
-  expect_identical(nrow(attr(trimTracks(out, barrier = covs$barrier, obsError = fit2, verbose = FALSE), "inside")), 1L)
+  expect_identical(nrow(attr(trimTracks(out, barrier = ck_bar, obsError = fit2, verbose = FALSE), "inside")), 1L)
 })
 
 test_that("fitLangevin(check = TRUE) prints the report as a message and warns briefly", {
@@ -433,7 +438,7 @@ test_that("fitLangevin(check = TRUE) prints the report as a message and warns br
   dat$x[ko[10]] <- -2900; dat$smaj[ko[10]] <- 100; dat$smin[ko[10]] <- 50; dat$eor[ko[10]] <- 0
   msgs <- character(0); warns <- character(0)
   fit <- withCallingHandlers(
-    fitLangevin(dat, spatialCovs = covs, barrier = "barrier", lambda = 1e-4, par = list(beta = 0.5, sigma = 30, gamma = 0.5),
+    fitLangevin(dat, spatialCovs = covs, barrier = ck_bar, lambda = 1e-4, par = list(beta = 0.5, sigma = 30, gamma = 0.5),
                 scaleFactor = 100, check = TRUE),
     message = function(m) { msgs <<- c(msgs, conditionMessage(m)); invokeRestart("muffleMessage") },
     warning = function(w) { warns <<- c(warns, conditionMessage(w)); invokeRestart("muffleWarning") })

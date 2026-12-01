@@ -8,8 +8,9 @@
 #' @param ... Additional arguments passed to the specific methods.
 #'
 #' @param obs_dist The measurement error distribution: ``Gaussian'' (default), ``t'', or ``Huber'' (pseudo-Huber) for all observations, or a named character vector by error type (\code{"epar"}, \code{"sderr"}) and/or location class, e.g. \code{c(epar = "Huber", sderr = "Gaussian")}. See \code{\link{fitLangevin}}.
-#' @param spatialCovs List of named \code{\link[terra]{SpatRaster-class}} objects containing the spatial covariates. The covariates must be on the same spatial grid and have the same spatial extent.
-#' @param barrier Character string. The name of the barrier in \code{spatialCovs} that is represented as a signed distance field (see \code{\link{prepBarrier}}). If provided, this raster is exclusively used for the barrier penalty and is not included in the habitat selection covariates. Default: \code{NULL} (no barrier).
+#' @param spatialCovs The spatial covariates: a named list of \code{\link[terra]{SpatRaster-class}} objects, one covariate per element (e.g., \code{list(bathy = bathy, d2c = d2c)}). A single-layer element is a static covariate; a multi-layer element is a dynamic covariate whose layers are the times (with \code{\link[terra]{time}} values). All covariates must be on the same spatial grid. The barrier is not a covariate and is given separately (\code{barrier}). For \code{simLangevin.fitLangevin}, the covariates used to fit the model (the habitat terms are computed with the formula of the fit).
+#' @param formula One-sided formula of the habitat terms, in the names of \code{spatialCovs}, e.g. \code{~ bathy + d2c} or \code{~ bathy + bathy^2}. Each term is a habitat covariate with its own coefficient (named \code{beta_<term>}). Terms can be functions of the covariates (e.g., \code{log(d2c)}, \code{I(bathy^2)}, \code{poly(bathy, 2)}) and interactions (\code{bathy:d2c}, \code{bathy * d2c}); they are evaluated on every cell (and time layer) of the covariates, so their gradients are those of the transformed surface. A power of a single term (\code{bathy^2}) is that power (as \code{I(bathy^2)}); \code{(bathy + d2c)^2} has its usual meaning (main effects and two-way interactions). \code{.} stands for all layers of \code{spatialCovs}. The intercept is dropped (the utilization distribution is normalized). Default: \code{NULL} (every layer of \code{spatialCovs}, as it is). The formula is stored as \code{attr(, "formula")} of the simulated data.
+#' @param barrier The barrier: the signed distance field returned by \code{\link{prepBarrier}} (a one-layer \code{SpatRaster} on the grid of \code{spatialCovs}). It only gives the barrier penalty and is not a habitat covariate (it is not part of \code{spatialCovs}, \code{formula} or \code{beta}). It is not stored in the simulated data, so it must be given to \code{\link{fitLangevin}} (and \code{\link{plot.simLangevin}}) to fit (or plot) a model with the barrier. Default: \code{NULL} (no barrier). When simulating from a fitted model, the barrier of the fit is used.
 #'
 #' @param par List of parameters. For the "underdamped" model, this must include \code{beta} (a vector of length equal to the number of covariates), \code{sigma} (speed parameter), and \code{gamma} (friction parameter). For the "overdamped" model, this must include \code{beta} and \code{sigma}. If \code{measurementError} is specified, optional observation process parameters include \code{psi}, \code{psi_maj}, \code{b_maj}, \code{b_min} (error ellipses), \code{tau} (which can be specified by location class when \code{measurementError} is an EMF data frame), and \code{rho_o}. If (some) observations have \code{obs_dist = "t"}, this can also include \code{df}; if \code{obs_dist = "Huber"}, \code{k} (either can be given by error type and/or location class). See \code{\link{fitLangevin}}.
 #' @param barrierOnset Onset length of the barrier potential, in the units of the coordinates (or \code{"res"} for one cell of the barrier raster). Default: \code{"res"} (one raster cell); \code{0} gives the quadratic potential \eqn{\min(d,0)^2/2}. See \code{\link{fitLangevin}}. Stored in \code{attr(, "barrierOnset")} so that \code{fitLangevin(barrierOnset = NULL)} uses the same value.
@@ -115,10 +116,10 @@
 #'                                  >= mean(terra::crds(coast_barrier)[, "x"]), 1, 0)
 #' names(coast_barrier) <- "coast_barrier"
 #'
-#' # convert mask to SDF and add to the spatial covariates list
+#' # convert mask to SDF (the barrier); distance to coast is a habitat covariate
+#' sdf <- prepBarrier(coast_barrier)
 #' exampleCovs_barrier <- exampleCovs
-#' exampleCovs_barrier$coast_barrier <- prepBarrier(coast_barrier)
-#' exampleCovs_barrier$d2coast <- exampleCovs_barrier$coast_barrier / 100
+#' exampleCovs_barrier$d2coast <- sdf / 100
 #'
 #' # add a beta coefficient for d2coast to the parameter list
 #' par_barrier <- par
@@ -129,13 +130,14 @@
 #' simDat_barrier <- simLangevin(par = par_barrier,
 #'                               nbAnimals = 3,
 #'                               spatialCovs = exampleCovs_barrier,
-#'                               barrier = "coast_barrier",
+#'                               barrier = sdf,
 #'                               measurementError = list(smaj.sd = 1.5,
 #'                                                       smin.sd = 0.75,
 #'                                                       eor.lim = c(0,180)))
 #'
 #' plot(simDat_barrier,beta=par_barrier$beta,
 #'      spatialCovs=exampleCovs_barrier,
+#'      barrier = sdf,
 #'      maskRast = coast_barrier)
 #' }
 #' @references
@@ -158,6 +160,7 @@ simLangevin <- function(model, ...) {
 simLangevin.default <- function(model = c("underdamped", "overdamped"),
                                 obs_dist = c("Gaussian", "t", "Huber"),
                                 spatialCovs,
+                                formula = NULL,
                                 barrier = NULL,
                                 par,
                                 lambda = "tied",
@@ -177,7 +180,9 @@ simLangevin.default <- function(model = c("underdamped", "overdamped"),
   if (!missing(par) && is.list(par) && "lambda" %in% names(par)) stop("Specify the barrier strength with the 'lambda' argument, not par$lambda.")
   tied <- .is_tied_lambda(lambda)
   if (!tied) .validate_lambda(lambda)
-  orig_spatialCovs <- spatialCovs
+  # habitat terms of 'formula' (all layers by default)
+  .check_barrier(barrier, spatialCovs)
+  spatialCovs <- .model_covs(spatialCovs, formula)
   obs_dist <- .norm_obs_dist(obs_dist)
 
   # --- 1. Pre-Validate Observation Error Parameters vs Measurement Error Structure ---
@@ -219,12 +224,7 @@ simLangevin.default <- function(model = c("underdamped", "overdamped"),
   # ---------------------------------------------------------------------------------
 
   if (!is.null(barrier)) {
-    if(!is.character(barrier)) stop("'barrier' must be a character string indicating the spatRaster in 'covs' containing the barrier layer.")
-    if (!(barrier %in% names(spatialCovs))) stop(sprintf("Barrier raster '%s' not found in spatialCovs.", barrier))
-
-    barrier_sdf <- spatialCovs[[barrier]]
-    if(!isTRUE(attr(barrier_sdf,"barLangevin"))) stop("barrier is not a 'barLangevin' object created by prepBarrier.")
-    spatialCovs[[barrier]] <- NULL # Decouple physics constraint from habitat selection
+    barrier_sdf <- barrier
     barrier_dist_mat <- terra::as.matrix(barrier_sdf, wide = TRUE)
     barrierOnset <- .resolve_onset(barrierOnset, barrier_sdf)
   } else {
@@ -232,9 +232,7 @@ simLangevin.default <- function(model = c("underdamped", "overdamped"),
     barrierOnset <- 0
   }
 
-  if (length(spatialCovs) == 0) {
-    stop("At least one habitat covariate must remain in spatialCovs after isolating the barrier constraint.")
-  }
+  if (length(spatialCovs) == 0) stop("'spatialCovs' must contain at least one habitat covariate.")
 
   raster_data <- prepareRaster(spatialCovs)
 
@@ -296,7 +294,7 @@ simLangevin.default <- function(model = c("underdamped", "overdamped"),
 
   # --- 4. Initial Position ---
   init_pos_sim <- if (missing(initialPosition)) {
-    getInitialPosition(nbAnimals = nbAnimals, spatialCovs = orig_spatialCovs, barrier = barrier,
+    getInitialPosition(nbAnimals = nbAnimals, spatialCovs = spatialCovs, barrier = barrier,
                        beta = beta, lambda = lambda_ud, barrierOnset = barrierOnset)
   } else {
     getInitialPosition(nbAnimals = nbAnimals, initialPosition = initialPosition,
@@ -341,10 +339,10 @@ simLangevin.default <- function(model = c("underdamped", "overdamped"),
 
   if (!is.null(barrier)) {
     attr(out, "lambda") <- if (tied) "tied" else lambda
-    attr(out, "barrier") <- barrier
     attr(out, "barrierOnset") <- barrierOnset
   }
   attr(out, "grad") <- grad
+  if (!is.null(formula)) attr(out, "formula") <- formula
 
   if(!is.null(subSample)){
     orig_mean_dt <- mean(out$dt[out$dt > 0], na.rm = TRUE)
@@ -433,12 +431,8 @@ simLangevin.fitLangevin <- function(model,
     lambda <- .rescale_lambda(lambda, cond$model, sigma, gamma, orig_mean_dt, new_mean_dt)
   }
 
-  if (!is.null(cond$barrier)) {
-    barrier_sdf <- spatialCovs[[cond$barrier]]   # build_tmb_data() converts to working units
-    spatialCovs[[cond$barrier]] <- NULL
-  } else {
-    barrier_sdf <- NULL
-  }
+  spatialCovs <- .fit_model_covs(fit, spatialCovs)   # habitat terms of the fit's formula
+  barrier_sdf <- .fit_barrier(fit)               # build_tmb_data() converts to working units
 
   if (tied) {
     la <- .lambda_args(cond)
@@ -663,6 +657,7 @@ simLangevin.fitLangevin <- function(model,
   attr(out,"time.unit") <- time.unit
   out <- class_dataLangevin(out)
   class(out) <- unique(c("simLangevin", class(out)))
+  if (!is.null(cond$formula)) attr(out, "formula") <- cond$formula
 
   if (!is.null(cond$barrier)) {
     attr(out, "lambda") <- if (tied) "tied" else cond$lambda
@@ -670,7 +665,6 @@ simLangevin.fitLangevin <- function(model,
     if (tied) attr(out, "lambda_tied") <- if (!is.null(cond$lambda_report)) cond$lambda_report else
       .tied_lambda_value(cond$model, exp(fit$tmb_setup$parList$log_sigma) * scaleFactor,
                          if (cond$model == "underdamped") exp(fit$tmb_setup$parList$log_gamma) else 1, median_dt = dat$median_dt)
-    attr(out, "barrier") <- cond$barrier
     attr(out, "barrierOnset") <- .cond_onset(cond)
     attr(out, "scaleFactor") <- scaleFactor
   }

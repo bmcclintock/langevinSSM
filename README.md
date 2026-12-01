@@ -121,12 +121,12 @@ use the `formatData` and `fitLangevin` functions. For example:
 # unformatDat is example data appropriate for formatData that loads with the package
 head(unformatDat)
 #>   id                date        x        y      smaj      smin       eor x.err
-#> 1  1 2026-11-03 00:00:00 1022.110 1006.222 3.1904213 0.8238468  25.25334    NA
-#> 2  1 2026-11-03 00:00:36 1022.556 1007.536 0.2602149 0.1929297  48.24272    NA
-#> 3  1 2026-11-03 00:01:12 1021.444 1008.586 1.9072127 0.6294832 126.97307    NA
-#> 4  1 2026-11-03 00:01:48 1022.745 1007.629 0.1952989 0.0469546 126.62606    NA
-#> 5  1 2026-11-03 00:02:24 1023.500 1008.079 1.4343749 1.1175133 164.35512    NA
-#> 6  1 2026-11-03 00:03:00 1022.996 1008.430 0.8349596 0.1392169  26.87534    NA
+#> 1  1 2026-12-01 00:00:00 1022.110 1006.222 3.1904213 0.8238468  25.25334    NA
+#> 2  1 2026-12-01 00:00:36 1022.556 1007.536 0.2602149 0.1929297  48.24272    NA
+#> 3  1 2026-12-01 00:01:12 1021.444 1008.586 1.9072127 0.6294832 126.97307    NA
+#> 4  1 2026-12-01 00:01:48 1022.745 1007.629 0.1952989 0.0469546 126.62606    NA
+#> 5  1 2026-12-01 00:02:24 1023.500 1008.079 1.4343749 1.1175133 164.35512    NA
+#> 6  1 2026-12-01 00:03:00 1022.996 1008.430 0.8349596 0.1392169  26.87534    NA
 #>   y.err
 #> 1    NA
 #> 2    NA
@@ -140,12 +140,12 @@ exampleDat <- formatData(unformatDat, time.unit = "hours")
 
 head(exampleDat)
 #>   id                date   dt        x        y   lc      smaj      smin
-#> 1  1 2026-11-03 00:00:00 0.00 1022.110 1006.222 <NA> 3.1904213 0.8238468
-#> 2  1 2026-11-03 00:00:36 0.01 1022.556 1007.536 <NA> 0.2602149 0.1929297
-#> 3  1 2026-11-03 00:01:12 0.01 1021.444 1008.586 <NA> 1.9072127 0.6294832
-#> 4  1 2026-11-03 00:01:48 0.01 1022.745 1007.629 <NA> 0.1952989 0.0469546
-#> 5  1 2026-11-03 00:02:24 0.01 1023.500 1008.079 <NA> 1.4343749 1.1175133
-#> 6  1 2026-11-03 00:03:00 0.01 1022.996 1008.430 <NA> 0.8349596 0.1392169
+#> 1  1 2026-12-01 00:00:00 0.00 1022.110 1006.222 <NA> 3.1904213 0.8238468
+#> 2  1 2026-12-01 00:00:36 0.01 1022.556 1007.536 <NA> 0.2602149 0.1929297
+#> 3  1 2026-12-01 00:01:12 0.01 1021.444 1008.586 <NA> 1.9072127 0.6294832
+#> 4  1 2026-12-01 00:01:48 0.01 1022.745 1007.629 <NA> 0.1952989 0.0469546
+#> 5  1 2026-12-01 00:02:24 0.01 1023.500 1008.079 <NA> 1.4343749 1.1175133
+#> 6  1 2026-12-01 00:03:00 0.01 1022.996 1008.430 <NA> 0.8349596 0.1392169
 #>         eor x.err y.err
 #> 1 0.4407540    NA    NA
 #> 2 0.8419944    NA    NA
@@ -170,7 +170,7 @@ fit_over
 #> Observation model: Gaussian 
 #> Convergence:       Successful 
 #> Max Log-Likelihood: -2565.345 
-#> Optimization time:  0.51 seconds
+#> Optimization time:  0.41 seconds
 #> 
 #> Parameter Estimates (Natural Scale):
 #> ---------------------------------------
@@ -202,7 +202,7 @@ fit_under
 #> Observation model: Gaussian 
 #> Convergence:       Successful 
 #> Max Log-Likelihood: -2052.928 
-#> Optimization time:  1.31 seconds
+#> Optimization time:  1.05 seconds
 #> 
 #> Parameter Estimates (Natural Scale):
 #> ---------------------------------------
@@ -265,19 +265,19 @@ plot(fit_under, spatialCovs = exampleCovs, data = exampleDat)
 # fixed effect estimates
 coef(fit_under) 
 #>  beta_cov1  beta_cov2  beta_cov3   beta_d2c      sigma      gamma      rho_o 
-#> -4.3846853  5.6773952  5.4977715 -0.2021206  4.7914373  0.4205945  0.0000000 
+#> -4.3846852  5.6773952  5.4977715 -0.2021206  4.7914373  0.4205945  0.0000000 
 #>      tau_1      tau_2        psi 
 #>  1.0000000  1.0000000  1.0000000
 
 # confidence intervals for fixed effects
 confint(fit_under) 
 #>                2.5 %     97.5 %
-#> beta_cov1 -6.7542786 -2.0150919
-#> beta_cov2  2.7776339  8.5771565
-#> beta_cov3  2.7136846  8.2818584
-#> beta_d2c  -0.5758763  0.1716352
-#> sigma      3.6914953  5.8913793
-#> gamma      0.2203229  0.6208660
+#> beta_cov1 -6.7541895 -2.0151809
+#> beta_cov2  2.7777008  8.5770895
+#> beta_cov3  2.7137731  8.2817698
+#> beta_d2c  -0.5758764  0.1716353
+#> sigma      3.6915322  5.8913424
+#> gamma      0.2203294  0.6208596
 #> rho_o      0.0000000  0.0000000
 #> tau_1      1.0000000  1.0000000
 #> tau_2      1.0000000  1.0000000
@@ -288,12 +288,12 @@ mu_ci <- confint(fit_under, parm= "mu")
 
 head(mu_ci)
 #>   id                date mu.x_2.5% mu.x_97.5% mu.y_2.5% mu.y_97.5%
-#> 1  1 2026-11-03 00:00:00  1022.303   1022.599  1007.436   1007.688
-#> 2  1 2026-11-03 00:00:36  1022.379   1022.637  1007.503   1007.725
-#> 3  1 2026-11-03 00:01:12  1022.452   1022.678  1007.569   1007.765
-#> 4  1 2026-11-03 00:01:48  1022.522   1022.721  1007.632   1007.808
-#> 5  1 2026-11-03 00:02:24  1022.590   1022.767  1007.693   1007.856
-#> 6  1 2026-11-03 00:03:00  1022.656   1022.815  1007.751   1007.908
+#> 1  1 2026-12-01 00:00:00  1022.303   1022.599  1007.436   1007.688
+#> 2  1 2026-12-01 00:00:36  1022.379   1022.637  1007.503   1007.725
+#> 3  1 2026-12-01 00:01:12  1022.452   1022.678  1007.569   1007.765
+#> 4  1 2026-12-01 00:01:48  1022.522   1022.721  1007.632   1007.808
+#> 5  1 2026-12-01 00:02:24  1022.590   1022.767  1007.693   1007.856
+#> 6  1 2026-12-01 00:03:00  1022.656   1022.815  1007.751   1007.908
 
 # AIC for comparing models with different fixed effects
 AIC(fit_under) 
@@ -317,11 +317,11 @@ res_under
 #> 
 #> ---- Goodness-of-Fit Tests ----
 #>        metric   statistic    p.value     effect
-#>          KS_x  0.01551682 0.86380215 0.01551682
-#>          KS_y  0.02147667 0.49469490 0.02147667
+#>          KS_x  0.01551682 0.86380216 0.01551682
+#>          KS_y  0.02147667 0.49469487 0.02147667
 #>  KS_mah_shape  0.01045172 0.98601399 0.01045172
-#>      Disp_mah  1.03983111 0.12609173 0.03983111
-#>          LB_x 29.02794608 0.04803859 0.03761503
+#>      Disp_mah  1.03983111 0.12609172 0.03983111
+#>          LB_x 29.02794605 0.04803859 0.03761503
 #>          LB_y  9.32341334 0.95177335 0.03351905
 #>        LB_mah 13.96188581 0.73157248 0.06221109
 #> With many residuals, judge the effect size, not only the p-value. See ?residuals.fitLangevin.
@@ -457,7 +457,8 @@ To include barriers to movement (e.g., land for marine animals), the
 (SDF) from a binary raster mask (where 1 indicates allowed movement
 areas and 0 indicates restricted movement areas) or polygons (as
 `sf',`sfc’, or
-`SpatVector-class' objects). When included in`spatialCovs`and identified by the`barrier`argument in`simLangevin`and`fitLangevin`, the SDF is then included as part of a penalty term with strength`lambda\`:
+`SpatVector-class' objects). The SDF is given with the`barrier`argument of`simLangevin`and`fitLangevin`(it is not a habitat covariate and is not part of`spatialCovs`) and is included as part of a penalty term with strength`lambda`. It is stored in the fit, so downstream functions (e.g.`plot`,`getUD`,`checkFit\`)
+use it automatically:
 
 ``` r
 # create a dummy barrier mask (left half restricted = 0, right half allowed = 1)
@@ -466,30 +467,33 @@ terra::values(coast_barrier) <- ifelse(terra::crds(coast_barrier)[, "x"]
                                        >= mean(terra::crds(coast_barrier)[, "x"]), 1, 0)
 names(coast_barrier) <- "coast_barrier"
 
-# convert mask to SDF and add to the spatial covariates list
+# convert mask to SDF (the barrier)
 # maskBuffer adds 1 cell buffer to barrier
-exampleCovs_barrier <- exampleCovs
 maskBuff <- maskBuffer(coast_barrier,bufferCells=1)
-exampleCovs_barrier$coast_barrier <- prepBarrier(maskBuff)
-exampleCovs_barrier$d2coast <- exampleCovs_barrier$coast_barrier
+sdf <- prepBarrier(maskBuff)
+
+# distance to coast as a habitat covariate
+exampleCovs_barrier <- exampleCovs
+exampleCovs_barrier$d2coast <- sdf
 
 # add a beta coefficient for d2c to the parameter list
 # negative value indicates slight attraction to the "coast"
 par_barrier <- par
 par_barrier$beta <- c(par_barrier$beta, -0.15)
-
 # simulate the data
+set.seed(10,kind="Mersenne-Twister",normal.kind="Inversion")
 simDat_barrier <- simLangevin(par = par_barrier,
                               nbAnimals = 3,
                               spatialCovs = exampleCovs_barrier,
                               lambda = 4,
-                              barrier = "coast_barrier",
+                              barrier = sdf,
                               measurementError = list(smaj.sd = 4,
                                                       smin.sd = 1,
                                                       eor.lim = c(0,180)))
 
 fit_barrier <- fitLangevin(data = simDat_barrier,
                            spatialCovs = exampleCovs_barrier,
+                           barrier = sdf,
                            lambda = 4)
 fit_barrier
 #> 
@@ -499,7 +503,7 @@ fit_barrier
 #> Observation model: Gaussian 
 #> Convergence:       Successful 
 #> Max Log-Likelihood: -3761.386 
-#> Optimization time:  1.15 seconds
+#> Optimization time:  0.92 seconds
 #> Barrier penalty:    4 
 #> 
 #> Parameter Estimates (Natural Scale):
@@ -530,6 +534,7 @@ plot(fit_barrier, data = simDat_barrier,
 
 fit_barrier_tied <- fitLangevin(data = simDat_barrier,
                                 spatialCovs = exampleCovs_barrier,
+                                barrier = sdf,
                                 lambda = "tied")
 fit_barrier_tied
 #> 
@@ -539,24 +544,24 @@ fit_barrier_tied
 #> Observation model: Gaussian 
 #> Convergence:       Successful 
 #> Max Log-Likelihood: -3760.865 
-#> Optimization time:  1.32 seconds
+#> Optimization time:  0.92 seconds
 #> Barrier penalty:    tied
 #> 
 #> Parameter Estimates (Natural Scale):
 #> ---------------------------------------
 #>              Estimate Std. Error
 #> beta_cov1    -2.56639      0.747
-#> beta_cov2     6.37692      1.285
-#> beta_cov3     4.19791      0.939
-#> beta_d2c     -0.31339      0.365
+#> beta_cov2     6.37694      1.285
+#> beta_cov3     4.19792      0.939
+#> beta_d2c     -0.31338      0.365
 #> beta_d2coast -0.05752      0.083
-#> sigma         5.59080      0.503
+#> sigma         5.59079      0.503
 #> gamma         0.45986      0.074
 #> rho_o         0.00000      0.000
 #> tau_1         1.00000      0.000
 #> tau_2         1.00000      0.000
 #> psi           1.00000      0.000
-#> lambda        2.94468      0.934
+#> lambda        2.94469      0.934
 
 plot(fit_barrier_tied, data = simDat_barrier,
                        spatialCovs = exampleCovs_barrier,
@@ -569,6 +574,7 @@ plot(fit_barrier_tied, data = simDat_barrier,
 
 fit_barrier_est <- fitLangevin(data = simDat_barrier,
                                spatialCovs = exampleCovs_barrier,
+                               barrier = sdf,
                                lambda = "estimate")
 fit_barrier_est
 #> 
@@ -578,7 +584,7 @@ fit_barrier_est
 #> Observation model: Gaussian 
 #> Convergence:       Successful 
 #> Max Log-Likelihood: -3760.842 
-#> Optimization time:  1.3 seconds
+#> Optimization time:  1.01 seconds
 #> Barrier penalty:    estimate
 #> 
 #> Parameter Estimates (Natural Scale):
@@ -629,4 +635,4 @@ If you use `{langevinSSM}` in your research, please cite it as follows:
 
     Additions and modifications to langevinSSM are frequent, to help with
     reproducibility of output please cite its version number. This is
-    'langevinSSM' version 0.0.2
+    'langevinSSM' version 0.0.4

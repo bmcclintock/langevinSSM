@@ -17,3 +17,4 @@ tests/testthat/Rplots.pdf
 ^presentations$
 ^applications$
 ^manuscript$
+^\.posit/assistant$

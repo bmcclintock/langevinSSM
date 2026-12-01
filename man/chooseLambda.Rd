@@ -23,7 +23,7 @@ a pilot fit without the barrier (\code{lambda = 0}). Its other settings (barrier
 
 \item{data}{The \code{dataLangevin} object to be fitted (e.g. after \code{\link{trimTracks}}).}
 
-\item{spatialCovs}{The covariates, including the barrier.}
+\item{spatialCovs}{The spatial covariates used to fit \code{fit} (the barrier is taken from \code{fit}).}
 
 \item{mult}{Multiples of the stability limit of the longest time step to evaluate. Default:
 \code{c(0.8, 0.4, 0.2, 0.1, 0.05)}.}

@@ -34,7 +34,12 @@
 #'
 #' Removing a few influential, poorly located observations and refitting is the usual remedy when a
 #' state-space model of tracking data fails to converge or gives a non-positive-definite Hessian. Starting each refit at the previous estimates is a continuation
-#' strategy: the optimum moves little when a few observations are removed.
+#' strategy: the optimum moves little when a few observations are removed. The exception is the path near a removed
+#' observation, which was pulled towards it (for an outlier inside the barrier, possibly far inside, where the refit
+#' can stay when nothing pulls it out). For an observation set to missing, the path between the nearest observations
+#' that stay restarts on the straight line between the current estimates there (velocity: its slope), with the
+#' points of the line inside the barrier moved to the nearest location half a cell from the boundary on the allowed
+#' side (along the gradient of the signed distance field).
 #'
 #' All checks and refits use \code{ncores} threads. The likelihood is taped in one part per animal and the parts are
 #' always added in the same order (see \code{\link{fitLangevin}}), so the fixes removed and the final fit do not depend
@@ -90,6 +95,9 @@ fixFolds <- function(fit, data, spatialCovs, maxRounds = 10, maxDropFrac = 0.02,
     par$mu <- par$mu[kept, , drop = FALSE]
     if (!is.null(par$vel)) par$vel <- par$vel[kept, , drop = FALSE]
     data <- new
+    reset <- match(rec$row[rec$how == "set to missing"], kept)   # their path was pulled by the removed fix
+    par <- .restart_rows(par, data, reset[!is.na(reset)],
+                         if (is.null(fit0$conditions$barrier)) NULL else spatialCovs[[fit0$conditions$barrier]])
     fit <- NULL; invisible(gc(verbose = FALSE))                     # free the previous fit's model memory first
     fit <- .refit(fit0, data, spatialCovs, par, ncores = if (is.null(ncores)) 1L else ncores)
     invisible(gc(verbose = FALSE))
@@ -111,4 +119,55 @@ fixFolds <- function(fit, data, spatialCovs, maxRounds = 10, maxDropFrac = 0.02,
                calcSE = isTRUE(cd$calcSE), ncores = ncores, foldGuard = TRUE)
   args <- utils::modifyList(args, list(...))
   .with_add_order(add_order, suppressMessages(suppressWarnings(do.call(fitLangevin, args))))
+}
+
+# Starting path at the observations set to missing: their latent locations were pulled towards the removed fix
+# (possibly far inside the barrier, where the refit can stay when nothing pulls them out). For each one, the rows
+# between the nearest observed rows of its segment (the gap the removal leaves) restart on the straight line, in
+# time, between the current estimates there, with its slope as velocity. With a barrier, the points of that line
+# inside it are moved to the allowed side (.push_out).
+.restart_rows <- function(par, data, rows, bar = NULL) {
+  if (!length(rows) || is.null(par$mu)) return(par)
+  idc <- as.character(data$id)
+  tt <- stats::ave(data$dt, idc, FUN = cumsum)
+  obs <- !is.na(data$x) & !is.na(data$y)
+  done <- integer(0)
+  for (r in sort(unique(rows))) {
+    if (r %in% done) next
+    k <- which(idc == idc[r])
+    p <- max(k[obs[k] & k < r], -Inf); n <- min(k[obs[k] & k > r], Inf)
+    if (!is.finite(p) || !is.finite(n)) next                         # not inside the segment (trimmed ends)
+    g <- seq.int(p + 1L, n - 1L)
+    w <- (tt[g] - tt[p]) / (tt[n] - tt[p])
+    if (!all(is.finite(w))) w <- seq_along(g) / (length(g) + 1)
+    mu <- cbind(par$mu[p, 1] + w * (par$mu[n, 1] - par$mu[p, 1]), par$mu[p, 2] + w * (par$mu[n, 2] - par$mu[p, 2]))
+    if (!is.null(bar)) mu <- .push_out(mu, bar)
+    par$mu[g, ] <- mu
+    if (!is.null(par$vel) && tt[n] > tt[p]) par$vel[g, ] <- matrix((par$mu[n, ] - par$mu[p, ]) / (tt[n] - tt[p]),
+                                                                    length(g), 2, byrow = TRUE)
+    done <- c(done, g)
+  }
+  par
+}
+
+# Move points inside the barrier to the allowed side: Newton steps on the signed distance field d (positive on the
+# allowed side), x <- x + (margin - d(x)) * grad d / |grad d|^2, which for an exact distance (|grad d| = 1) moves a
+# point to the nearest location 'margin' (half a cell) from the boundary. Points outside the raster are left alone.
+.push_out <- function(xy, bar, margin = min(terra::res(bar)) / 2, maxit = 20) {
+  h <- min(terra::res(bar))
+  sdf <- function(z) terra::extract(bar, z, method = "bilinear")[, 1]
+  for (it in seq_len(maxit)) {
+    d <- sdf(xy)
+    i <- which(!is.na(d) & d < margin / 2)
+    if (!length(i)) break
+    z <- xy[i, , drop = FALSE]
+    gx <- (sdf(cbind(z[, 1] + h, z[, 2])) - sdf(cbind(z[, 1] - h, z[, 2]))) / (2 * h)
+    gy <- (sdf(cbind(z[, 1], z[, 2] + h)) - sdf(cbind(z[, 1], z[, 2] - h))) / (2 * h)
+    g2 <- gx^2 + gy^2
+    ok <- is.finite(g2) & g2 > 1e-8
+    if (!any(ok)) break
+    step <- (margin - d[i[ok]]) / g2[ok]
+    xy[i[ok], ] <- z[ok, , drop = FALSE] + cbind(step * gx[ok], step * gy[ok])
+  }
+  xy
 }

@@ -62,7 +62,10 @@ plotRaster(d2c,extent=origextent)
 plot(barrier, main = "signed distance field")
 
 narRaw <- read_csv("https://raw.githubusercontent.com/Fanny-Dupont/Langevin_SSM/284de22e4746cc393a9019f0f13c8ee6fef45dcc/Code_Case_Study/Narwhal_Case_Study.csv")
-narRaw <- narRaw %>% mutate(X=X*1000,Y=Y*1000,smaj=smaj*1000,smin=smin*1000)
+narRaw$animal <- sub("-.*", "", narRaw$ID)
+narRaw <- narRaw %>%
+          mutate(X=X*1000,Y=Y*1000,smaj=smaj*1000,smin=smin*1000) %>% # meters
+          filter(animal!="17005" & animal!="17006") # remove 2 short tracks
 
 # Set Fastloc to LS with 50m error and Argos to KF
 narRaw$x.err <- narRaw$y.err <- NA
@@ -94,6 +97,8 @@ narFit <- fitLangevin(narFilt, model = model, spatialCovs = covs, barrier = "bar
                    obs_dist = "Gaussian", par = narPar, scaleFactor = scaleFactor,
                    control = list(trace = 1))
 
+narFit
+
 plot(narFit,spatialCovs=covs,data=narFilt,extent=origextent,normalize=TRUE,maskRast=maskBuff)
 # number of estimated locations with no support less than 1 cell inland
 narLeaks <- maskLeakage(narFit,mask,level=1,tolerance = res(mask)[1]+1.e-6)
@@ -101,4 +106,46 @@ narLeaks <- maskLeakage(narFit,mask,level=1,tolerance = res(mask)[1]+1.e-6)
 narSim <- simLangevin(model=narFit,data=narFilt,spatialCovs=covs,conditional=FALSE,timeStep="5 mins")
 plot(narSim,spatialCovs=covs["bathy"],extent=origextent,maskRast=maskBuff)
 simLeaks <- maskLeakage(narSim,mask,level=1,tolerance = res(mask)[1]+1.e-6)
+
+# hierarchical analysis
+
+hierPar <- list(psi = 15, psi_maj = 0.6, b_maj = 0.4, b_min = 0.4,
+                tau = c(1, 1), rho_o = 0,
+                mu  = cbind(narFilt$mu.x_pr, narFilt$mu.y_pr))
+
+# weak priors on the GPS error parameters (working scale), the same for every animal:
+# l_rho_o ~ N(0, 1.6) is close to uniform on rho_o in (-1, 1)
+# l_tau ~ N(0, 2) allows tau within ~1/50-50
+obsPrior <- data.frame(mean = c(0, 0), sd = c(2, 1.6), row.names = c("l_tau", "l_rho_o"))
+
+fits <- list()
+for(a in sort(unique(narFilt$animal))){
+  message("Individual ",a)
+
+  dat <- narFilt %>% filter(animal==a)
+
+  par <- hierPar
+  par$mu <- hierPar$mu[narFilt$animal==a,]
+
+  fit <- fitLangevin(dat, model = model, spatialCovs = covs, barrier = "barrier", barrierOnset = onset,
+                           obs_dist = "Gaussian", par = par, prior = obsPrior, scaleFactor = scaleFactor)
+
+  fitRes <- fixFolds(fit, dat, covs, maxRounds = 40, maxDropFrac = 0.02, ncores = 1, minSupport = 0.01, verbose = FALSE)
+
+  fits[[a]] <- fitRes$fit
+
+  print(fits[[a]])
+  print(plot(fits[[a]],spatialCovs=covs,data=fitRes$data,normalize=TRUE,maskRast=mask,extent=origextent)+
+          ggtitle(paste("Individual",a)))
+
+}
+
+narHier <- hierLangevin(fits, params = "movement")
+narHier
+narHier$estimates$natural
+
+popUD <- getUD(spatialCovs=covs,fit=narHier,nSims=1000,maskRast=mask,extent=origextent)
+
+# individual-level (shrunk) estimates
+narHier$estimates$random
 

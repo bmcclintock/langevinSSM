@@ -78,7 +78,7 @@ class_hierLangevin <- function(x) {
 #' \emph{name} of the column. The \emph{values} within this column are populated by the names of
 #' \code{fit_list} (if provided), or generated automatically (e.g., "ind_1", "ind_2").
 #' @param silent Logical indicating whether or not to disable TMB tracing
-#' information. Default: \code{FALSE}.
+#' information. Default: \code{TRUE}.
 #' @param control List controlling the outer \code{\link[stats]{nlminb}}
 #' optimization. Default: \code{list(trace = 0, iter.max = 1000, eval.max = 1000)}.
 #'
@@ -121,7 +121,7 @@ class_hierLangevin <- function(x) {
 #' @importFrom TMB MakeADFun sdreport
 #' @importFrom stats nlminb sd
 #' @export
-hierLangevin <- function(fit_list, mpl = FALSE, id_col_name = "id", silent = FALSE,
+hierLangevin <- function(fit_list, mpl = FALSE, id_col_name = "id", silent = TRUE,
                          control = list(trace = 0, iter.max = 1000, eval.max = 1000), params = "movement") {
 
   if (!is.list(fit_list) || length(fit_list) == 0 || inherits(fit_list, "fitLangevin")) {

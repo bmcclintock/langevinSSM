@@ -446,3 +446,25 @@ test_that("fitLangevin(check = TRUE) prints the report as a message and warns br
   expect_lt(nchar(w), 250)                                                  # a headline, not the whole report
   expect_output(print(fit), "Fit check: +potential problems found")
 })
+
+test_that("fixFolds restarts the path at an observation set to missing", {
+  dat <- data.frame(id = factor(rep("a", 5)), dt = c(0, 1, 1, 2, 1), x = c(0, 1, NA, 3, 4), y = 0)
+  par <- list(mu = cbind(c(0, 1, 50, 3, 4), c(0, 0, 50, 0, 0)), vel = matrix(9, 5, 2))
+  out <- langevinSSM:::.restart_rows(par, dat, 3L)
+  # gap between rows 2 (t = 1) and 4 (t = 4): row 3 (t = 2) is a third of the way
+  expect_equal(out$mu[3, ], c(1 + 2 / 3, 0))
+  expect_equal(out$vel[3, ], c(2 / 3, 0))
+  expect_equal(out$mu[-3, ], par$mu[-3, ])
+  expect_equal(out$vel[-3, ], par$vel[-3, ])
+  # line inside the barrier (land: x > 0, signed distance -x): moved to half a cell on the allowed side
+  bar <- terra::rast(xmin = -10, xmax = 10, ymin = -10, ymax = 10, resolution = 1)
+  terra::values(bar) <- -terra::xFromCell(bar, seq_len(terra::ncell(bar)))
+  dat2 <- data.frame(id = factor(rep("a", 3)), dt = c(0, 1, 1), x = c(-1, NA, -1), y = c(-2, NA, 2))
+  par2 <- list(mu = cbind(c(-1, 5, -1), c(-2, 0, 2)))
+  par2$mu[c(1, 3), 1] <- c(3, 3)                                     # the line between them is on land (x = 3)
+  out2 <- langevinSSM:::.restart_rows(par2, dat2, 2L, bar)
+  expect_equal(out2$mu[2, ], c(-0.5, 0), tolerance = 1e-6)
+  expect_equal(langevinSSM:::.restart_rows(par2, dat2, 2L)$mu[2, ], c(3, 0))   # no barrier: the line
+  # rows not inside a segment (no observation after them) are left alone
+  expect_equal(langevinSSM:::.restart_rows(par, dat[1:3, ], 3L)$mu, par$mu)
+})

@@ -68,7 +68,12 @@ see \code{\link{smoothCovs}}), and the loop stops with a message.
 
 Removing a few influential, poorly located observations and refitting is the usual remedy when a
 state-space model of tracking data fails to converge or gives a non-positive-definite Hessian. Starting each refit at the previous estimates is a continuation
-strategy: the optimum moves little when a few observations are removed.
+strategy: the optimum moves little when a few observations are removed. The exception is the path near a removed
+observation, which was pulled towards it (for an outlier inside the barrier, possibly far inside, where the refit
+can stay when nothing pulls it out). For an observation set to missing, the path between the nearest observations
+that stay restarts on the straight line between the current estimates there (velocity: its slope), with the
+points of the line inside the barrier moved to the nearest location half a cell from the boundary on the allowed
+side (along the gradient of the signed distance field).
 
 All checks and refits use \code{ncores} threads. The likelihood is taped in one part per animal and the parts are
 always added in the same order (see \code{\link{fitLangevin}}), so the fixes removed and the final fit do not depend

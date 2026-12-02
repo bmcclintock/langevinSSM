@@ -322,3 +322,81 @@ test_that("hierLangevin pools movement parameters only by default, allowing diff
   bad <- fl; bad$b$covariance$working[2, 2] <- NaN
   expect_error(hierLangevin(bad, silent = TRUE), "not finite")
 })
+
+test_that("summary.hierLangevin tests habitat effects and between-individual heterogeneity", {
+  # Construct 12 mock individuals:
+  #   beta_cov1: strong population effect (~2.0), NO between-individual heterogeneity (true sd = 0)
+  #   beta_cov2: NO population mean (~0.0), strong between-individual heterogeneity (true sd = 0.8)
+  #   log_sigma: moderate between-individual heterogeneity (true sd = 0.5)
+  #   log_gamma: NO between-individual heterogeneity (true sd = 0)
+  set.seed(421)
+  n_ind <- 12
+  pn <- c("beta_cov1", "beta_cov2", "log_sigma", "log_gamma")
+  se_s1 <- 0.08
+  fl <- vector("list", n_ind)
+  names(fl) <- paste0("ind_", seq_len(n_ind))
+  b2_true <- seq(-1.1, 1.1, length.out = n_ind)
+  ls_true <- 1.5 + seq(-0.7, 0.7, length.out = n_ind)
+  for (i in seq_len(n_ind)) {
+    mu_i <- c(2.0 + rnorm(1, 0, se_s1 * 0.5),
+              b2_true[i] + rnorm(1, 0, se_s1 * 0.5),
+              ls_true[i] + rnorm(1, 0, se_s1 * 0.5),
+              -0.5 + rnorm(1, 0, se_s1 * 0.5))
+    fl[[i]] <- make_mock_fit(names(fl)[i], pn, mu_i, sd_val = se_s1)
+  }
+
+  h <- hierLangevin(fl, silent = TRUE)
+  s <- summary(h)
+  expect_s3_class(s, "summary.hierLangevin")
+  expect_identical(s$heterogeneity_method, "LRT")
+
+  # Habitat selection tests: beta_cov1 strongly significant, beta_cov2 non-significant mean
+  expect_true(s$coef_beta["mu_beta_cov1", "Pr(>|z|)"] < 1e-6)
+  expect_true(s$coef_beta["mu_beta_cov2", "Pr(>|z|)"] > 0.2)
+  expect_false(is.null(s$beta_omnibus))
+  expect_equal(s$beta_omnibus$df, 2L)
+  expect_true(s$beta_omnibus$p.value < 1e-6)
+
+  # Between-individual heterogeneity tests (boundary-corrected LRT):
+  # beta_cov2 and log_sigma strongly heterogeneous; beta_cov1 and log_gamma homogeneous
+  expect_true(s$coef_sd["sd_beta_cov1", "Pr(>Chisq)"] > 0.1)
+  expect_true(s$coef_sd["sd_beta_cov2", "Pr(>Chisq)"] < 1e-6)
+  expect_true(s$coef_sd["sd_log_sigma", "Pr(>Chisq)"] < 1e-6)
+  expect_true(s$coef_sd["sd_log_gamma", "Pr(>Chisq)"] > 0.1)
+
+  # Omnibus Cochran's Q test detects strong overall heterogeneity
+  expect_false(is.null(s$heterogeneity_omnibus))
+  expect_equal(s$heterogeneity_omnibus$df, length(pn) * (n_ind - 1L))
+  expect_true(s$heterogeneity_omnibus$p.value < 1e-6)
+
+  # Print method runs cleanly and returns object invisibly
+  out_txt <- capture.output(ret <- print(s))
+  expect_identical(ret, s)
+  expect_true(any(grepl("Population-Level Habitat Selection", out_txt)))
+  expect_true(any(grepl("Between-Individual Heterogeneity", out_txt)))
+  expect_true(any(grepl("Cochran's Q", out_txt)))
+
+  # Works with mpl = TRUE (LRT evaluated on unpenalized likelihood)
+  h_mpl <- hierLangevin(fl, mpl = TRUE, silent = TRUE)
+  s_mpl <- summary(h_mpl)
+  expect_identical(s_mpl$heterogeneity_method, "LRT")
+  expect_equal(s_mpl$coef_sd[, "LRT"], s$coef_sd[, "LRT"], tolerance = 1e-3)
+  expect_true(any(grepl("unpenalized marginal likelihood", capture.output(print(s_mpl)))))
+
+  # Works with a single pooled parameter (p = 1)
+  h1 <- hierLangevin(fl, params = "beta_cov2", silent = TRUE)
+  s1 <- summary(h1)
+  expect_equal(nrow(s1$coef_sd), 1L)
+  expect_true(s1$coef_sd["sd_beta_cov2", "Pr(>Chisq)"] < 1e-6)
+  expect_null(s1$coef_process)
+  expect_null(s1$beta_omnibus)
+
+  # Legacy fallback (when tmb_setup$data is absent)
+  h_legacy <- h
+  h_legacy$tmb_setup$data <- NULL
+  s_leg <- summary(h_legacy)
+  expect_identical(s_leg$heterogeneity_method, "Wald")
+  expect_null(s_leg$heterogeneity_omnibus)
+  expect_true("Pr(>z)" %in% colnames(s_leg$coef_sd))
+  expect_true(any(grepl("Wald approximation", capture.output(print(s_leg)))))
+})

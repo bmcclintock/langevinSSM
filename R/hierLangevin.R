@@ -376,7 +376,8 @@ hierLangevin <- function(fit_list, mpl = FALSE, id_col_name = "id", silent = TRU
   }
 
   tmb_setup <- list(
-    parList = obj$env$parList(opt$par)
+    parList = obj$env$parList(opt$par),
+    data = list(theta_hat = theta_hat, Shat = Shat)
   )
 
   out <- list(
@@ -402,4 +403,374 @@ hierLangevin <- function(fit_list, mpl = FALSE, id_col_name = "id", silent = TRU
   )
 
   class_hierLangevin(out)
+}
+
+# Exact marginal negative log-likelihood of Stage II model:
+#   theta_hat_i ~ MVN(mu, Shat_i + diag(sd^2))
+# with closed-form GLS mu_hat(sd) profiled out. Exact because Stage II is linear Gaussian.
+.hier_marginal_nll <- function(sd_vec, theta_hat, Shat) {
+  n <- nrow(theta_hat)
+  p <- ncol(theta_hat)
+  D <- diag(sd_vec^2, nrow = p, ncol = p)
+  W_sum <- matrix(0, p, p)
+  Wt_sum <- numeric(p)
+  logdet_sum <- 0
+  inv_list <- vector("list", n)
+  for (i in seq_len(n)) {
+    V <- Shat[, , i] + D
+    L <- tryCatch(chol(V), error = function(e) NULL)
+    if (is.null(L)) return(1e30)
+    logdet_sum <- logdet_sum + 2 * sum(log(diag(L)))
+    Vi <- chol2inv(L)
+    inv_list[[i]] <- Vi
+    W_sum <- W_sum + Vi
+    Wt_sum <- Wt_sum + as.numeric(Vi %*% theta_hat[i, ])
+  }
+  mu_hat <- tryCatch(as.numeric(solve(W_sum, Wt_sum)), error = function(e) NULL)
+  if (is.null(mu_hat)) return(1e30)
+  quad <- 0
+  for (i in seq_len(n)) {
+    r <- theta_hat[i, ] - mu_hat
+    quad <- quad + as.numeric(crossprod(r, inv_list[[i]] %*% r))
+  }
+  0.5 * (n * p * log(2 * pi) + logdet_sum + quad)
+}
+
+# Fit unpenalized Stage II marginal NLL optimizing sd[free_idx] >= 0 with sd[-free_idx] fixed at 0.
+.hier_fit_marginal_sub <- function(free_idx, init_sd, theta_hat, Shat) {
+  p <- ncol(theta_hat)
+  if (length(free_idx) == 0L) {
+    return(list(nll = .hier_marginal_nll(numeric(p), theta_hat, Shat), sd = numeric(p)))
+  }
+  obj_fn <- function(lsd_free) {
+    sd_v <- numeric(p)
+    sd_v[free_idx] <- exp(lsd_free)
+    .hier_marginal_nll(sd_v, theta_hat, Shat)
+  }
+  start_lsd <- log(pmax(init_sd[free_idx], 1e-4))
+  start_lsd <- pmin(pmax(start_lsd, -20), 10)
+  opt <- stats::nlminb(start_lsd, obj_fn,
+                       lower = rep(-25, length(free_idx)),
+                       upper = rep(10, length(free_idx)))
+  best_nll <- opt$objective
+  best_sd <- numeric(p)
+  best_sd[free_idx] <- exp(opt$par)
+  # Check exact zero boundary for any tiny component (or all zero)
+  nll_zero <- .hier_marginal_nll(numeric(p), theta_hat, Shat)
+  if (nll_zero < best_nll) {
+    best_nll <- nll_zero
+    best_sd <- numeric(p)
+  } else if (any(best_sd[free_idx] < 1e-5)) {
+    cand_sd <- best_sd
+    cand_sd[cand_sd < 1e-5] <- 0
+    nll_cand <- .hier_marginal_nll(cand_sd, theta_hat, Shat)
+    if (nll_cand <= best_nll) {
+      best_nll <- nll_cand
+      best_sd <- cand_sd
+    }
+  }
+  list(nll = best_nll, sd = best_sd)
+}
+
+#' Summarize a hierLangevin object
+#'
+#' @description
+#' Summarizes a Stage II hierarchical Langevin fit (\code{\link{hierLangevin}}),
+#' reporting significance tests for population-level habitat selection effects
+#' (\eqn{H_0: \mu_{\beta_j} = 0}) and for between-individual heterogeneity in
+#' every pooled parameter (\eqn{H_0: \sigma_j = 0}, e.g., habitat selection
+#' coefficients, \code{log_sigma}, \code{log_gamma}, and \code{log_lambda}).
+#'
+#' @details
+#' \strong{Population-level habitat selection:} Each pooled habitat selection
+#' coefficient \eqn{\mu_{\beta_j}} is tested against zero with a two-sided Wald
+#' \eqn{z}-test. When two or more habitat covariates are pooled, an omnibus
+#' multivariate Wald \eqn{\chi^2} test of \eqn{H_0: \mu_\beta = 0} is also
+#' computed.
+#'
+#' \strong{Between-individual differences (heterogeneity):} Because the null
+#' hypothesis \eqn{H_0: \sigma_j = 0} lies on the boundary of the parameter
+#' space (\eqn{\sigma_j \ge 0}), a standard Wald test is unreliable. For each
+#' pooled parameter \eqn{j}, \code{summary.hierLangevin} fits the exact reduced
+#' Stage II marginal Gaussian model with \eqn{\sigma_j = 0} (leaving all other
+#' between-individual SDs free) and computes the likelihood ratio statistic
+#' \eqn{\Lambda_j = 2(\ell_{\text{full}} - \ell_{\text{reduced}, j})}. Its
+#' \eqn{p}-value uses the boundary-corrected 50:50 mixture null distribution
+#' \eqn{\frac{1}{2}\chi^2_0 + \frac{1}{2}\chi^2_1} (Self & Liang 1987; Stram &
+#' Lee 1994). When MPL penalization (\code{mpl}) was used during estimation, the
+#' LRTs are evaluated on the unpenalized Stage II marginal likelihood. An
+#' omnibus multivariate Cochran's \eqn{Q} test (\eqn{\chi^2_{p(n-1)}}) of
+#' \eqn{H_0: \sigma_1 = \dots = \sigma_p = 0} (no between-individual differences
+#' in any pooled parameter) is also reported.
+#'
+#' Note that a habitat covariate can have a non-significant population mean
+#' (\eqn{\mu_{\beta_j} \approx 0}) alongside significant between-individual
+#' heterogeneity (\eqn{\sigma_{\beta_j} > 0}) when individuals differ in the
+#' direction of their selection.
+#'
+#' @param object A \code{hierLangevin} object returned by \code{\link{hierLangevin}}.
+#' @param ... Currently ignored.
+#' @return An object of class \code{summary.hierLangevin} containing:
+#' \item{coef_beta}{Matrix of population-level habitat selection coefficients with Wald \eqn{z}-statistics and two-sided \eqn{p}-values (or \code{NULL} if no \code{beta} parameters were pooled).}
+#' \item{beta_omnibus}{List (\code{stat}, \code{df}, \code{p.value}) for the omnibus Wald test of \eqn{H_0: \mu_\beta = 0} when two or more habitat covariates are pooled, otherwise \code{NULL}.}
+#' \item{coef_process}{Matrix of natural-scale population-level movement/process parameters and standard errors (or \code{NULL} if none).}
+#' \item{coef_sd}{Matrix of between-individual standard deviations (working scale) with boundary-corrected LRT statistics and \eqn{p}-values (or one-sided Wald fallback for legacy objects without stored Stage I data).}
+#' \item{heterogeneity_method}{\code{"LRT"} or \code{"Wald"}.}
+#' \item{heterogeneity_omnibus}{List (\code{Q}, \code{df}, \code{p.value}) for the omnibus multivariate Cochran's \eqn{Q} test of no individual differences across all pooled parameters (or \code{NULL} if Stage I data are unavailable).}
+#'
+#' @references
+#' Self SG, Liang KY (1987). Asymptotic properties of maximum likelihood
+#' estimators and likelihood ratio tests under nonstandard conditions.
+#' \emph{Journal of the American Statistical Association}, 82(398), 605-610.
+#'
+#' Stram DO, Lee JW (1994). Variance components testing in the longitudinal
+#' mixed effects model. \emph{Biometrics}, 50(4), 1171-1177.
+#'
+#' @seealso \code{\link{hierLangevin}}, \code{\link{print.summary.hierLangevin}}.
+#' @importFrom stats pnorm pchisq nlminb
+#' @export
+summary.hierLangevin <- function(object, ...) {
+  if (!inherits(object, "hierLangevin")) {
+    stop("'object' must be a 'hierLangevin' object.")
+  }
+
+  work_est <- object$estimates$working
+  nat_est <- object$estimates$natural
+  param_names <- object$conditions$param_names
+  if (is.null(param_names)) {
+    mu_rn <- rownames(work_est)[grepl("^mu_", rownames(work_est))]
+    param_names <- sub("^mu_", "", mu_rn)
+  }
+  p <- length(param_names)
+  n <- length(object$conditions$ids)
+
+  # 1. Population-level habitat selection coefficients (mu_beta_*)
+  beta_idx <- grepl("^mu_beta", rownames(nat_est))
+  coef_beta <- NULL
+  beta_omnibus <- NULL
+  if (any(beta_idx)) {
+    cb <- nat_est[beta_idx, , drop = FALSE]
+    se <- cb[, "Std. Error"]
+    valid_se <- is.finite(se) & se > 0
+    z_val <- ifelse(valid_se, cb[, "Estimate"] / se, NA_real_)
+    p_val <- ifelse(valid_se, 2 * stats::pnorm(abs(z_val), lower.tail = FALSE), NA_real_)
+    cb$`z value` <- z_val
+    cb$`Pr(>|z|)` <- p_val
+    coef_beta <- as.matrix(cb)
+
+    # Omnibus Wald test H0: mu_beta = 0 when >= 2 habitat covariates
+    n_beta <- sum(beta_idx)
+    if (n_beta >= 2L && !is.null(object$covariance$working)) {
+      beta_work_names <- rownames(work_est)[grepl("^mu_beta", rownames(work_est))]
+      if (length(beta_work_names) == n_beta && all(beta_work_names %in% rownames(object$covariance$working))) {
+        V_b <- object$covariance$working[beta_work_names, beta_work_names, drop = FALSE]
+        b_hat <- work_est[beta_work_names, "Estimate"]
+        if (all(is.finite(b_hat)) && all(is.finite(V_b))) {
+          stat <- tryCatch(as.numeric(crossprod(b_hat, solve(V_b, b_hat))), error = function(e) NA_real_)
+          if (is.finite(stat) && stat >= 0) {
+            beta_omnibus <- list(
+              stat = stat,
+              df = n_beta,
+              p.value = stats::pchisq(stat, df = n_beta, lower.tail = FALSE)
+            )
+          }
+        }
+      }
+    }
+  }
+
+  # 2. Population-level movement / process parameters (natural scale)
+  coef_process <- NULL
+  if (any(!beta_idx)) {
+    coef_process <- as.matrix(nat_est[!beta_idx, , drop = FALSE])
+  }
+
+  # 3. Between-individual heterogeneity (sd_*)
+  sd_rows <- paste0("sd_", param_names)
+  sd_df <- work_est[sd_rows, , drop = FALSE]
+  sd_est <- sd_df[, "Estimate"]
+  sd_se <- sd_df[, "Std. Error"]
+
+  mpl_opt <- object$conditions$mpl
+  mpl_active <- !isFALSE(mpl_opt) && !(is.numeric(mpl_opt) && all(mpl_opt == 1))
+
+  stage1_data <- object$tmb_setup$data
+  heterogeneity_omnibus <- NULL
+
+  if (!is.null(stage1_data) && !is.null(stage1_data$theta_hat) && !is.null(stage1_data$Shat)) {
+    theta_hat <- stage1_data$theta_hat
+    Shat <- stage1_data$Shat
+    heterogeneity_method <- "LRT"
+
+    # Unpenalized full-model marginal NLL
+    if (mpl_active) {
+      full_fit <- .hier_fit_marginal_sub(seq_len(p), sd_est, theta_hat, Shat)
+      nll_full <- full_fit$nll
+      sd_mle <- full_fit$sd
+    } else {
+      nll_full <- .hier_marginal_nll(sd_est, theta_hat, Shat)
+      sd_mle <- sd_est
+    }
+
+    lrt_stat <- numeric(p)
+    lrt_pval <- numeric(p)
+    for (j in seq_len(p)) {
+      free_idx <- setdiff(seq_len(p), j)
+      sub_fit <- .hier_fit_marginal_sub(free_idx, sd_mle, theta_hat, Shat)
+      # If sub-model achieved a lower NLL than the stored fit, refine full MLE
+      if (sub_fit$nll < nll_full - 1e-6) {
+        ref_fit <- .hier_fit_marginal_sub(seq_len(p), sub_fit$sd, theta_hat, Shat)
+        if (ref_fit$nll < nll_full) {
+          nll_full <- ref_fit$nll
+          sd_mle <- ref_fit$sd
+        }
+      }
+      stat_j <- max(0, 2 * (sub_fit$nll - nll_full))
+      lrt_stat[j] <- stat_j
+      # Self & Liang (1987) / Stram & Lee (1994) 50:50 chi-bar-squared mixture
+      lrt_pval[j] <- if (stat_j <= 0) 1.0 else 0.5 * stats::pchisq(stat_j, df = 1, lower.tail = FALSE)
+    }
+
+    sd_df$LRT <- lrt_stat
+    sd_df$`Pr(>Chisq)` <- lrt_pval
+    coef_sd <- as.matrix(sd_df)
+
+    # Omnibus multivariate Cochran's Q test for H0: D = 0 (all individuals identical)
+    W_sum <- matrix(0, p, p)
+    Wt_sum <- numeric(p)
+    inv_S <- vector("list", n)
+    q_ok <- TRUE
+    for (i in seq_len(n)) {
+      Vi <- tryCatch(solve(Shat[, , i]), error = function(e) NULL)
+      if (is.null(Vi)) { q_ok <- FALSE; break }
+      inv_S[[i]] <- Vi
+      W_sum <- W_sum + Vi
+      Wt_sum <- Wt_sum + as.numeric(Vi %*% theta_hat[i, ])
+    }
+    if (q_ok) {
+      mu0 <- tryCatch(as.numeric(solve(W_sum, Wt_sum)), error = function(e) NULL)
+      if (!is.null(mu0)) {
+        Q_all <- sum(vapply(seq_len(n), function(i) {
+          r <- theta_hat[i, ] - mu0
+          as.numeric(crossprod(r, inv_S[[i]] %*% r))
+        }, numeric(1)))
+        df_q <- p * (n - 1L)
+        heterogeneity_omnibus <- list(
+          Q = Q_all,
+          df = df_q,
+          p.value = stats::pchisq(Q_all, df = df_q, lower.tail = FALSE)
+        )
+      }
+    }
+  } else {
+    # Legacy hierLangevin objects without stored Stage I theta_hat / Shat
+    heterogeneity_method <- "Wald"
+    valid_se <- is.finite(sd_se) & sd_se > 0
+    z_sd <- ifelse(valid_se, sd_est / sd_se, NA_real_)
+    p_sd <- ifelse(valid_se, stats::pnorm(z_sd, lower.tail = FALSE), NA_real_)
+    sd_df$`z value` <- z_sd
+    sd_df$`Pr(>z)` <- p_sd
+    coef_sd <- as.matrix(sd_df)
+  }
+
+  res <- list(
+    model_type = object$conditions$model,
+    n_individuals = n,
+    ids = object$conditions$ids,
+    convergence = object$convergence,
+    message = object$message,
+    loglik = -object$objective,
+    formula = object$conditions$formula,
+    barrier = object$conditions$barrier,
+    lambda = object$conditions$lambda,
+    lambda_mode = object$conditions$lambda_mode,
+    mpl = mpl_opt,
+    mpl_active = mpl_active,
+    params = object$conditions$params,
+    coef_beta = coef_beta,
+    beta_omnibus = beta_omnibus,
+    coef_process = coef_process,
+    coef_sd = coef_sd,
+    heterogeneity_method = heterogeneity_method,
+    heterogeneity_omnibus = heterogeneity_omnibus
+  )
+  class(res) <- "summary.hierLangevin"
+  res
+}
+
+#' Print summary of a hierLangevin object
+#'
+#' @param x A \code{summary.hierLangevin} object.
+#' @param digits Minimal number of significant digits, see \code{\link[stats]{printCoefmat}}.
+#' @param signif.stars Logical. See \code{\link[stats]{printCoefmat}}.
+#' @param ... Further arguments passed to \code{\link[stats]{printCoefmat}}.
+#'
+#' @importFrom stats printCoefmat
+#' @export
+print.summary.hierLangevin <- function(x, digits = 4, signif.stars = TRUE, ...) {
+
+  cat("\nHierarchical (Stage II CIHM) Langevin Diffusion Model\n")
+  cat("=====================================================\n")
+  if (!is.null(x$model_type)) {
+    m_lbl <- paste0(toupper(substr(x$model_type, 1, 1)), substr(x$model_type, 2, nchar(x$model_type)))
+    cat("Model type:        ", m_lbl, "\n")
+  }
+  cat("Individuals:       ", x$n_individuals, "\n")
+  conv_text <- ifelse(x$convergence == 0, "Successful", paste("Failed (Code", x$convergence, ")"))
+  cat("Convergence:       ", conv_text, "\n")
+  if (x$convergence != 0 && !is.null(x$message)) {
+    cat("Message:           ", x$message, "\n")
+  }
+  if (!is.null(x$formula)) cat("Habitat formula:   ", .fmt_formula(x$formula), "\n")
+  if (identical(x$lambda_mode, "tied")) {
+    cat("Barrier penalty:    tied\n")
+  } else if (!is.null(x$barrier) && !is.null(x$lambda)) {
+    if (identical(x$lambda_mode, "estimate")) cat("Barrier penalty:    estimate (pooled)\n")
+    else cat("Barrier penalty:   ", signif(x$lambda, 4), "\n")
+  }
+  if (isTRUE(x$mpl_active)) {
+    mpl_txt <- if (isTRUE(x$mpl)) "alpha = 2" else paste("alpha =", paste(x$mpl, collapse = ", "))
+    cat("MPL penalty:       ", mpl_txt, "\n")
+  }
+  cat("Max Log-Likelihood:", round(x$loglik, 4), "\n")
+
+  if (!is.null(x$coef_beta)) {
+    cat("\nPopulation-Level Habitat Selection Coefficients (H0: mu_beta = 0):\n")
+    cat("------------------------------------------------------------------\n")
+    stats::printCoefmat(x$coef_beta, digits = digits, signif.stars = signif.stars,
+                        na.print = "NA", has.Pvalue = TRUE, ...)
+    if (!is.null(x$beta_omnibus)) {
+      cat(sprintf("Omnibus Wald test (all habitat covariates = 0): Chisq = %.2f, df = %d, p = %s\n",
+                  x$beta_omnibus$stat, x$beta_omnibus$df,
+                  format.pval(x$beta_omnibus$p.value, digits = digits)))
+    }
+  }
+
+  if (!is.null(x$coef_process)) {
+    cat("\nPopulation-Level Process Parameters (Natural Scale):\n")
+    cat("------------------------------------------------------------------\n")
+    stats::printCoefmat(x$coef_process, digits = digits, signif.stars = FALSE,
+                        na.print = "NA", ...)
+  }
+
+  cat("\nBetween-Individual Heterogeneity (Working Scale, H0: sd = 0):\n")
+  cat("------------------------------------------------------------------\n")
+  stats::printCoefmat(x$coef_sd, digits = digits, signif.stars = signif.stars,
+                      na.print = "NA", has.Pvalue = TRUE, ...)
+  if (identical(x$heterogeneity_method, "LRT")) {
+    cat("Note: LRT p-values use the boundary-corrected 0.5*Chisq(0) + 0.5*Chisq(1) null.\n")
+    if (isTRUE(x$mpl_active)) {
+      cat("Note: LRTs are evaluated on the unpenalized marginal likelihood.\n")
+    }
+    if (!is.null(x$heterogeneity_omnibus)) {
+      cat(sprintf("Omnibus heterogeneity test (all sd = 0): Cochran's Q = %.2f, df = %d, p = %s\n",
+                  x$heterogeneity_omnibus$Q, x$heterogeneity_omnibus$df,
+                  format.pval(x$heterogeneity_omnibus$p.value, digits = digits)))
+    }
+  } else {
+    cat("Note: Stage I data not stored in this object; p-values use a one-sided Wald approximation.\n")
+    cat("Refit with hierLangevin() for exact boundary-corrected LRTs and Cochran's Q.\n")
+  }
+
+  invisible(x)
 }

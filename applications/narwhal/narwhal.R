@@ -142,6 +142,7 @@ for(a in sort(unique(narFilt$animal))){
 
 narHier <- hierLangevin(fits, params = "movement")
 narHier
+summary(narHier)
 
 popUD <- getUD(spatialCovs=covs,fit=narHier,nSims=1000,maskRast=mask,extent=origextent)
 

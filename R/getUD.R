@@ -36,6 +36,7 @@
 #' @param maskRast \code{\link[terra]{SpatRaster-class}} object for areas to be masked out (set to \code{NA}) before plotting the UD. Default: \code{NULL} (no mask).
 #' @param extent Optional. A numeric vector of length 4 \code{c(xmin, xmax, ymin, ymax)} or a \code{\link[terra]{SpatExtent}} object defining the bounding box. If provided, the returned UD is cropped to this extent. Default: \code{NULL}.
 #' @param normalize Logical. If \code{TRUE} and \code{extent} is provided, the UD is normalized specifically across the \code{extent} (ignoring cells outside the extent). If \code{FALSE}, the UD is normalized globally over the extent of \code{spatialCovs} before any cropping. Default: \code{FALSE}.
+#' @param ncores Number of OpenMP threads used for Monte Carlo UD simulations when \code{nSims > 0} (requires OpenMP support, see \code{\link{has_omp}}). Default: \code{getOption("langevinSSM.ncores", 1L)}.
 #' @return A \code{\link[terra]{SpatRaster}} object. It contains the (log) utilization distribution. For hierarchical models, the stack contains the population-level UD and any specified individual-level UDs. It will also contain layers for Delta method standard errors (\code{UD_SE_delta}) and CVs (\code{UD_CV_delta}) if the covariance matrix is available. If \code{nSims > 0}, it adds simulated layers (\code{UD_SE_sim}, \code{UD_CV_sim}).
 #' @seealso \code{\link{plotUD}}, \code{\link{regionProb}}.
 #' @examples
@@ -45,9 +46,11 @@
 #' @importFrom stats setNames
 #' @importFrom utils setTxtProgressBar txtProgressBar
 #' @export
-getUD <- function(spatialCovs, fit, beta, formula = NULL, barrier = NULL, lambda = NULL, barrierOnset = "res", scaleFactor = 1, log = TRUE, nSims = 0, individual = NULL, show_progress = TRUE, plot = TRUE, maskRast = NULL, extent = NULL, normalize = FALSE) {
+getUD <- function(spatialCovs, fit, beta, formula = NULL, barrier = NULL, lambda = NULL, barrierOnset = "res", scaleFactor = 1, log = TRUE, nSims = 0, individual = NULL, show_progress = TRUE, plot = TRUE, maskRast = NULL, extent = NULL, normalize = FALSE, ncores = getOption("langevinSSM.ncores", 1L)) {
 
   if((missing(fit) & missing(beta)) | (!missing(fit) & !missing(beta))) stop("Either 'fit' or 'beta' must be provided, but not both.")
+
+  ncores <- .check_ncores(ncores, has_openmp = .rcpp_has_openmp())
 
   is_hierLangevin <- !missing(fit) && inherits(fit, "hierLangevin")
 
@@ -167,7 +170,8 @@ getUD <- function(spatialCovs, fit, beta, formula = NULL, barrier = NULL, lambda
         n_covs = n_covs_mod,
         beta_draws = beta_draws,
         cov_mats_list = cov_mats_mod,
-        show_progress = FALSE
+        show_progress = FALSE,
+        ncores = ncores
       )
 
       ud_prob <- spatialCovs[[1]][[1:n_ud_layers]]
@@ -314,40 +318,32 @@ getUD <- function(spatialCovs, fit, beta, formula = NULL, barrier = NULL, lambda
             message("     Running nested Monte Carlo to estimate Population UD uncertainty...")
 
             pop_params_draws <- MASS::mvrnorm(nSims, c(beta_list[[i]], log(sd_beta_vec)), beta_cov)
-            M_inner <- 30
+            M_inner <- 30L
+            p_beta <- length(beta_list[[i]])
 
-            mean_ud <- numeric(n_cells * n_ud_layers)
-            M2_ud <- numeric(n_cells * n_ud_layers)
-
-            if (show_progress) pb <- txtProgressBar(min = 0, max = nSims, style = 3, width=50)
-
+            # Pre-draw all inner beta vectors in exact serial RNG order, then run a single C++ call
+            # (reusing X_k once and parallelising over outer draws when ncores > 1).
+            all_inner_betas <- matrix(0.0, nrow = nSims * M_inner, ncol = n_covs_mod)
             for (s in 1:nSims) {
-              mu_s <- pop_params_draws[s, 1:length(beta_list[[i]])]
-              sd_s <- exp(pop_params_draws[s, (length(beta_list[[i]])+1):ncol(pop_params_draws)])
+              mu_s <- pop_params_draws[s, 1:p_beta]
+              sd_s <- exp(pop_params_draws[s, (p_beta + 1):ncol(pop_params_draws)])
 
-              inner_cov <- diag(sd_s^2, nrow = length(sd_s))
+              inner_cov <- diag(sd_s^2, nrow = p_beta)
               inner_beta_draws <- as.matrix(MASS::mvrnorm(M_inner, mu_s, inner_cov))
               inner_beta_draws <- .append_barrier_coef(inner_beta_draws, barrier, lambda_coef)
 
-              cpp_res_s <- simulate_ud_cpp(
-                nSims = M_inner, n_cells = n_cells, n_ud_layers = n_ud_layers,
-                n_covs = n_covs_mod, beta_draws = inner_beta_draws,
-                cov_mats_list = cov_mats_mod, show_progress = FALSE
-              )
-
-              val <- cpp_res_s$mean_pi
-
-              delta <- val - mean_ud
-              mean_ud <- mean_ud + delta / s
-              delta2 <- val - mean_ud
-              M2_ud <- M2_ud + delta * delta2
-
-              if (show_progress) setTxtProgressBar(pb, s)
+              all_inner_betas[((s - 1L) * M_inner + 1L):(s * M_inner), ] <- inner_beta_draws
             }
-            if (show_progress) close(pb)
 
-            sim_se_mat <- matrix(sqrt(M2_ud / (nSims - 1)), nrow = n_cells, ncol = n_ud_layers)
-            sim_cv_mat <- sim_se_mat / matrix(mean_ud, nrow = n_cells, ncol = n_ud_layers)
+            cpp_res_nested <- simulate_ud_cpp(
+              nSims = nSims, n_cells = n_cells, n_ud_layers = n_ud_layers,
+              n_covs = n_covs_mod, beta_draws = all_inner_betas,
+              cov_mats_list = cov_mats_mod, show_progress = show_progress,
+              ncores = ncores, m_inner = M_inner
+            )
+
+            sim_se_mat <- sqrt(pmax(cpp_res_nested$M2_pi / (nSims - 1), 0))
+            sim_cv_mat <- sim_se_mat / cpp_res_nested$mean_pi
             skip_standard_sim <- TRUE
 
           } else {
@@ -375,7 +371,8 @@ getUD <- function(spatialCovs, fit, beta, formula = NULL, barrier = NULL, lambda
           n_covs = n_covs_mod,
           beta_draws = beta_draws,
           cov_mats_list = cov_mats_mod,
-          show_progress = show_progress
+          show_progress = show_progress,
+          ncores = ncores
         )
 
         var_pi_mat <- cpp_res$M2_pi / (nSims - 1)

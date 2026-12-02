@@ -53,30 +53,55 @@ Type hierLangevin(objective_function<Type>* obj)
   }
 
   // Random-effects prior: u_ij ~ N(0, sd_j^2), iid across individuals.
-  for (int i = 0; i < n; i++) {
-    for (int j = 0; j < p; j++) {
-      nll -= dnorm(u(i, j), Type(0), sd(j), true);
+  // Hoist parameter-only terms out of the i loop to shrink the AD tape.
+  const double half_log_2pi = 0.5 * std::log(2.0 * M_PI);
+  for (int j = 0; j < p; j++) {
+    Type half_inv_var_j = Type(0.5) * exp(-Type(2.0) * log_sd(j));
+    Type sum_sq = Type(0.0);
+    for (int i = 0; i < n; i++) {
+      Type u_ij = u(i, j);
+      sum_sq += u_ij * u_ij;
     }
+    nll += Type(n * half_log_2pi) + Type(n) * log_sd(j) + half_inv_var_j * sum_sq;
   }
 
   // Measurement-error model: theta_hat_i ~ MVN(mu + u_i, Shat_i), with
   // Shat_i the (fixed, known) Stage I Hessian-based covariance matrix.
+  // Precompute the Cholesky inverse and log-determinant in plain double so no AD
+  // matrix decompositions are placed on the tape.
   for (int i = 0; i < n; i++) {
-    matrix<Type> Sigma_i(p, p);
+    Eigen::MatrixXd Sigma_d(p, p);
     for (int a = 0; a < p; a++) {
       for (int b = 0; b < p; b++) {
-        // Manually calculate 1D index to prevent Eigen from vectorizing TMB's 3D array lookup.
-        // This bypasses the GCC 14.3 array-bounds false positive without disabling SIMD.
         int idx = a + (b * p) + (i * p * p);
-        Sigma_i(a, b) = Shat[idx];
+        Sigma_d(a, b) = asDouble(Shat[idx]);
       }
     }
     vector<Type> resid(p);
     for (int j = 0; j < p; j++) {
       resid(j) = theta_hat(i, j) - (mu(j) + u(i, j));
     }
-    MVNORM_t<Type> mvn(Sigma_i);
-    nll += mvn(resid);
+    Eigen::LLT<Eigen::MatrixXd> llt(Sigma_d);
+    if (llt.info() == Eigen::Success) {
+      Eigen::MatrixXd L = llt.matrixL();
+      double log_det_half = 0.0;
+      for (int a = 0; a < p; a++) log_det_half += std::log(L(a, a));
+      Eigen::MatrixXd Linv = llt.matrixL().solve(Eigen::MatrixXd::Identity(p, p));
+      Type quad = Type(0.0);
+      for (int a = 0; a < p; a++) {
+        Type w = Type(0.0);
+        for (int b = 0; b <= a; b++) w += Type(Linv(a, b)) * resid(b);
+        quad += w * w;
+      }
+      nll += Type(p * half_log_2pi + log_det_half) + Type(0.5) * quad;
+    } else {
+      matrix<Type> Sigma_i(p, p);
+      for (int a = 0; a < p; a++)
+        for (int b = 0; b < p; b++)
+          Sigma_i(a, b) = Type(Sigma_d(a, b));
+      MVNORM_t<Type> mvn(Sigma_i);
+      nll += mvn(resid);
+    }
   }
 
   // Natural-scale population means and per-individual predictions

@@ -362,17 +362,13 @@ extract_tmb_estimates <- function(fit, obj, sdreport_out, re, map, data, scaleFa
 #' fit <- fitLangevin(data = exampleDat,
 #'                    spatialCovs = exampleCovs)
 #'
-#' # fit overdamped model with measurement error
+#' \donttest{
+#' # fit overdamped model with a habitat formula (subset of covariates and quadratic term)
 #' fit_od <- fitLangevin(data = exampleDat,
 #'                       model = "overdamped",
-#'                       spatialCovs = exampleCovs)
+#'                       spatialCovs = exampleCovs,
+#'                       formula = ~ cov1 + cov1^2 + d2c)
 #'
-#' # habitat formula: a subset of the covariates and a quadratic term
-#' fit_q <- fitLangevin(data = exampleDat,
-#'                      spatialCovs = exampleCovs,
-#'                      formula = ~ cov1 + cov1^2 + d2c)
-#'
-#' \dontrun{
 #' # simulating with a barrier and passing the penalty to fitLangevin
 #'
 #' par <- list(beta = c(-4, 6, 5, -0.1),
@@ -382,7 +378,7 @@ extract_tmb_estimates <- function(fit, obj, sdreport_out, re, map, data, scaleFa
 #' # create a dummy barrier mask (left half restricted = 0, right half allowed = 1)
 #' coast_barrier <- exampleCovs[[1]]
 #' terra::values(coast_barrier) <- ifelse(terra::crds(coast_barrier)[, "x"]
-#'                                  >= mean(terra::crds(coast_barrier)[, "x"]), 1, 0)
+#'                                  >= 1020, 1, 0)
 #' names(coast_barrier) <- "coast_barrier"
 #'
 #' # convert mask to SDF (the barrier); distance to coast is a habitat covariate
@@ -395,14 +391,16 @@ extract_tmb_estimates <- function(fit, obj, sdreport_out, re, map, data, scaleFa
 #' par_barrier$beta <- c(par_barrier$beta, -0.2)
 #'
 #' # simulate the data
-#' set.seed(1,kind="Mersenne-Twister",normal.kind="Inversion")
+#' set.seed(123,kind="Mersenne-Twister",normal.kind="Inversion")
 #' simDat_barrier <- simLangevin(par = par_barrier,
-#'                               nbAnimals = 3,
+#'                               nbAnimals = 2,
+#'                               obsPerAnimal = 250,
 #'                               spatialCovs = exampleCovs_barrier,
 #'                               barrier = sdf,
-#'                               measurementError = list(smaj.sd = 1.5,
-#'                                                       smin.sd = 0.75,
-#'                                                       eor.lim = c(0,180)))
+#'                               measurementError = list(smaj.sd = 2.5,
+#'                                                       smin.sd = 1.25,
+#'                                                       eor.lim = c(0,180)),
+#'                               subSample = list(samplingRate = 5))
 #'
 #' # Because simDat_barrier is a simLangevin object, fitLangevin will automatically
 #' # detect and use the barrier penalty (lambda) that generated the data

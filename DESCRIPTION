@@ -2,7 +2,7 @@ Package: langevinSSM
 Type: Package
 Title: Habitat-Driven Langevin Diffusion with Spatial Uncertainty
 Version: 0.0.4
-Date: 2026-12-01
+Date: 2026-12-02
 Authors@R: person(given = "Brett",
                   family = "McClintock",
                   role = c("aut", "cre"),

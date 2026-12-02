@@ -43,20 +43,19 @@
 #' @return A \code{resLangevin} data frame containing the OSA residuals. If \code{run_tests = TRUE}, the data frame will have an attribute \code{"tests"} containing a data frame of goodness-of-fit statistics and p-values.
 #' @examples
 #' par <- list(beta = c(-4, 6, 5, -0.1), sigma = 5, gamma = 0.5)
-#' measurementError <- list(smaj.sd = 1.5, smin.sd = 0.75, eor.lim = c(0,180))
+#' measurementError <- list(smaj.sd = 1.5, smin.sd = 0.75, eor.lim = c(0, 180))
 #'
-#' set.seed(1, kind="Mersenne-Twister", normal.kind="Inversion")
-#' # ridiculously small dataset for example purposes
+#' set.seed(1, kind = "Mersenne-Twister", normal.kind = "Inversion")
+#' # small dataset for example purposes
 #' smallDat <- simLangevin(par = par,
-#'                           spatialCovs = exampleCovs,
-#'                           nbAnimals = 3,
-#'                           obsPerAnimal = 50,
-#'                           measurementError = measurementError)
+#'                         spatialCovs = exampleCovs,
+#'                         nbAnimals = 2,
+#'                         obsPerAnimal = 50,
+#'                         measurementError = measurementError)
 #'
 #' fit <- fitLangevin(model = "underdamped",
 #'                    data = smallDat,
-#'                    spatialCovs = exampleCovs,
-#'                    control = list(trace = 1))
+#'                    spatialCovs = exampleCovs)
 #'
 #' res <- residuals(fit, data = smallDat, spatialCovs = exampleCovs)
 #' print(res)

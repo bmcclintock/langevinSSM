@@ -25,6 +25,7 @@
 #' @param level Numeric. The confidence level for the intervals. Default: \code{0.95}.
 #' @param individual Optional vector of individual IDs (character or numeric) to calculate individual-level probabilities for hierarchical models. If \code{NULL} (default), only the population-level probability is calculated. Default: \code{NULL}.
 #' @param show_progress Logical. If \code{TRUE}, displays a progress bar and messages. Default: \code{TRUE}.
+#' @param ncores Number of OpenMP threads used for Monte Carlo regional probability simulations when \code{nSims > 0} (requires OpenMP support, see \code{\link{has_omp}}). Default: \code{getOption("langevinSSM.ncores", 1L)}.
 #' @return A \code{regLangevin} object (which is a list) containing the point estimate(s), Delta method SE, Monte Carlo SE/CIs, and the underlying spatial rasters (\code{prob_raster} and \code{mask}) used for plotting. If multiple individuals are requested, a named list of \code{regLangevin} objects is returned.
 #'
 #' @examples
@@ -53,11 +54,12 @@
 #' @importFrom stats quantile sd qnorm
 #' @importFrom terra as.matrix ncell nlyr time
 #' @export
-regionProb <- function(fit, spatialCovs, mask, nSims = 0, level = 0.95, individual = NULL, show_progress = TRUE) {
+regionProb <- function(fit, spatialCovs, mask, nSims = 0, level = 0.95, individual = NULL, show_progress = TRUE, ncores = getOption("langevinSSM.ncores", 1L)) {
 
   if(!inherits(fit, "fitLangevin") && !inherits(fit, "hierLangevin")) {
     stop("'fit' must be a fitLangevin object or a hierLangevin object")
   }
+  ncores <- .check_ncores(ncores, has_openmp = .rcpp_has_openmp())
   is_hierLangevin <- inherits(fit, "hierLangevin")
 
   spatialCovs <- .as_cov_list(spatialCovs)
@@ -158,7 +160,8 @@ regionProb <- function(fit, spatialCovs, mask, nSims = 0, level = 0.95, individu
       cpp_res_marg <- simulate_ud_cpp(
         nSims = n_mc, n_cells = n_cells, n_ud_layers = n_layers,
         n_covs = n_covs, beta_draws = beta_draws_marg,
-        cov_mats_list = cov_mats, show_progress = FALSE
+        cov_mats_list = cov_mats, show_progress = FALSE,
+        ncores = ncores
       )
       pi_mat <- cpp_res_marg$mean_pi
 
@@ -169,32 +172,29 @@ regionProb <- function(fit, spatialCovs, mask, nSims = 0, level = 0.95, individu
 
       if (run_sim_se) {
         message("     Running nested Monte Carlo for Population regional uncertainty...")
-        M_inner <- 30
+        M_inner <- 30L
+        p_beta <- length(item$mu)
         pop_params_draws <- MASS::mvrnorm(nSims, c(item$mu, log(item$sd)), beta_cov)
 
-        P_sims_mat <- matrix(NA, nrow = nSims, ncol = n_layers)
-
-        if (show_progress) pb <- txtProgressBar(min = 0, max = nSims, style = 3, width=50)
-
+        # Pre-draw all inner beta vectors in exact serial RNG order, then run a single C++ call.
+        all_inner_betas <- matrix(0.0, nrow = nSims * M_inner, ncol = n_covs)
         for (s in 1:nSims) {
-          mu_s <- pop_params_draws[s, 1:length(item$mu)]
-          sd_s <- exp(pop_params_draws[s, (length(item$mu)+1):ncol(pop_params_draws)])
+          mu_s <- pop_params_draws[s, 1:p_beta]
+          sd_s <- exp(pop_params_draws[s, (p_beta + 1):ncol(pop_params_draws)])
 
-          inner_cov <- diag(sd_s^2, nrow = length(sd_s))
+          inner_cov <- diag(sd_s^2, nrow = p_beta)
           inner_beta_draws <- as.matrix(MASS::mvrnorm(M_inner, mu_s, inner_cov))
           inner_beta_draws <- .append_barrier_coef(inner_beta_draws, barrier, lambda_coef)
 
-          inner_res <- simulate_regionprob_cpp(
-            nSims = M_inner, n_cells = n_cells, n_layers = n_layers,
-            n_covs = n_covs, beta_draws = inner_beta_draws,
-            cov_mats_list = cov_mats, mask_mat = mask_mat,
-            show_progress = FALSE
-          )
-
-          P_sims_mat[s, ] <- colMeans(inner_res, na.rm = TRUE)
-          if (show_progress) setTxtProgressBar(pb, s)
+          all_inner_betas[((s - 1L) * M_inner + 1L):(s * M_inner), ] <- inner_beta_draws
         }
-        if (show_progress) close(pb)
+
+        P_sims_mat <- simulate_regionprob_cpp(
+          nSims = nSims, n_cells = n_cells, n_layers = n_layers,
+          n_covs = n_covs, beta_draws = all_inner_betas,
+          cov_mats_list = cov_mats, mask_mat = mask_mat,
+          show_progress = show_progress, ncores = ncores, m_inner = M_inner
+        )
 
         SE_sim <- apply(P_sims_mat, 2, stats::sd, na.rm = TRUE)
         if (n_layers == 1) {
@@ -264,7 +264,7 @@ regionProb <- function(fit, spatialCovs, mask, nSims = 0, level = 0.95, individu
             nSims = nSims, n_cells = n_cells, n_layers = n_layers,
             n_covs = n_covs, beta_draws = beta_draws,
             cov_mats_list = cov_mats, mask_mat = mask_mat,
-            show_progress = show_progress
+            show_progress = show_progress, ncores = ncores
           )
 
           SE_sim <- apply(P_sims_mat, 2, stats::sd, na.rm = TRUE)

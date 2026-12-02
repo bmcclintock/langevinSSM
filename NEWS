@@ -1,11 +1,17 @@
-langevinSSM 0.0.4 2026-12-01
+langevinSSM 0.0.4 2026-12-02
 -----------------
 NEW FEATURES
 
-* new 'formula' argument in fitLangevin, simLangevin and getUD, e.g. formula = ~ bathy + d2c or ~ bathy + bathy^2
-  (default: every layer of 'spatialCovs'). The formula is stored in fit$conditions$formula and used by all
+* new 'formula' argument in fitLangevin, simLangevin and getUD, e.g., formula = ~ bathy + d2c or ~ bathy + bathy^2
+  (default: NULL, which includes every layer of 'spatialCovs'). The formula is stored in fit$conditions$formula and used by all
   downstream functions (getUD, plot, regionProb, predLangevin, cAIC, residuals, simLangevin, checkFit, chooseLambda,
   fixFolds, checkRounding, hierLangevin), which take the same 'spatialCovs' as the fit.
+
+CHANGES
+
+* the barrier is no longer a layer of 'spatialCovs': 'barrier' (fitLangevin, simLangevin, getUD with 'beta') is the
+  signed distance field from prepBarrier() itself, e.g. fitLangevin(data, spatialCovs = covs, barrier = sdf), and
+  'spatialCovs' holds the habitat covariates only.
 
 
 langevinSSM 0.0.3 2026-11-30

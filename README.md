@@ -170,7 +170,7 @@ fit_over
 #> Observation model: Gaussian 
 #> Convergence:       Successful 
 #> Max Log-Likelihood: -2565.345 
-#> Optimization time:  0.41 seconds
+#> Optimization time:  0.35 seconds
 #> 
 #> Parameter Estimates (Natural Scale):
 #> ---------------------------------------
@@ -202,13 +202,13 @@ fit_under
 #> Observation model: Gaussian 
 #> Convergence:       Successful 
 #> Max Log-Likelihood: -2052.928 
-#> Optimization time:  1.05 seconds
+#> Optimization time:  1.11 seconds
 #> 
 #> Parameter Estimates (Natural Scale):
 #> ---------------------------------------
 #>           Estimate Std. Error
 #> beta_cov1  -4.3847      1.209
-#> beta_cov2   5.6774      1.479
+#> beta_cov2   5.6774      1.480
 #> beta_cov3   5.4978      1.420
 #> beta_d2c   -0.2021      0.191
 #> sigma       4.7914      0.561
@@ -265,19 +265,19 @@ plot(fit_under, spatialCovs = exampleCovs, data = exampleDat)
 # fixed effect estimates
 coef(fit_under) 
 #>  beta_cov1  beta_cov2  beta_cov3   beta_d2c      sigma      gamma      rho_o 
-#> -4.3846852  5.6773952  5.4977715 -0.2021206  4.7914373  0.4205945  0.0000000 
+#> -4.3846852  5.6773952  5.4977714 -0.2021206  4.7914373  0.4205945  0.0000000 
 #>      tau_1      tau_2        psi 
 #>  1.0000000  1.0000000  1.0000000
 
 # confidence intervals for fixed effects
 confint(fit_under) 
 #>                2.5 %     97.5 %
-#> beta_cov1 -6.7541895 -2.0151809
-#> beta_cov2  2.7777008  8.5770895
-#> beta_cov3  2.7137731  8.2817698
-#> beta_d2c  -0.5758764  0.1716353
-#> sigma      3.6915322  5.8913424
-#> gamma      0.2203294  0.6208596
+#> beta_cov1 -6.7542736 -2.0150969
+#> beta_cov2  2.7776002  8.5771901
+#> beta_cov3  2.7136662  8.2818767
+#> beta_d2c  -0.5758765  0.1716354
+#> sigma      3.6914873  5.8913873
+#> gamma      0.2203210  0.6208680
 #> rho_o      0.0000000  0.0000000
 #> tau_1      1.0000000  1.0000000
 #> tau_2      1.0000000  1.0000000
@@ -318,12 +318,12 @@ res_under
 #> ---- Goodness-of-Fit Tests ----
 #>        metric   statistic    p.value     effect
 #>          KS_x  0.01551682 0.86380216 0.01551682
-#>          KS_y  0.02147667 0.49469487 0.02147667
+#>          KS_y  0.02147667 0.49469486 0.02147667
 #>  KS_mah_shape  0.01045172 0.98601399 0.01045172
 #>      Disp_mah  1.03983111 0.12609172 0.03983111
-#>          LB_x 29.02794605 0.04803859 0.03761503
+#>          LB_x 29.02794608 0.04803859 0.03761503
 #>          LB_y  9.32341334 0.95177335 0.03351905
-#>        LB_mah 13.96188581 0.73157248 0.06221109
+#>        LB_mah 13.96188579 0.73157248 0.06221109
 #> With many residuals, judge the effect size, not only the p-value. See ?residuals.fitLangevin.
 #> -------------------------------
 #> 
@@ -503,14 +503,14 @@ fit_barrier
 #> Observation model: Gaussian 
 #> Convergence:       Successful 
 #> Max Log-Likelihood: -3761.386 
-#> Optimization time:  0.92 seconds
+#> Optimization time:  0.88 seconds
 #> Barrier penalty:    4 
 #> 
 #> Parameter Estimates (Natural Scale):
 #> ---------------------------------------
 #>              Estimate Std. Error
-#> beta_cov1    -2.97223      0.779
-#> beta_cov2     7.28269      1.336
+#> beta_cov1    -2.97222      0.779
+#> beta_cov2     7.28268      1.336
 #> beta_cov3     4.82359      0.944
 #> beta_d2c     -0.30375      0.422
 #> beta_d2coast -0.08373      0.092
@@ -544,7 +544,7 @@ fit_barrier_tied
 #> Observation model: Gaussian 
 #> Convergence:       Successful 
 #> Max Log-Likelihood: -3760.865 
-#> Optimization time:  0.92 seconds
+#> Optimization time:  0.93 seconds
 #> Barrier penalty:    tied
 #> 
 #> Parameter Estimates (Natural Scale):
@@ -584,7 +584,7 @@ fit_barrier_est
 #> Observation model: Gaussian 
 #> Convergence:       Successful 
 #> Max Log-Likelihood: -3760.842 
-#> Optimization time:  1.01 seconds
+#> Optimization time:  1.06 seconds
 #> Barrier penalty:    estimate
 #> 
 #> Parameter Estimates (Natural Scale):

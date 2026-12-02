@@ -95,3 +95,50 @@ test_that("the likelihood is taped in one part per animal, whatever ncores", {
   expect_identical(f_alt$conditions$add_order, 2L)
   expect_equal(f_alt$objective, f1$objective, tolerance = 1e-8)
 })
+
+test_that("getUD and regionProb give consistent results for ncores = 1 and 2 (standard and nested MC)", {
+  covs <- exampleCovs
+  n_cells <- terra::ncell(covs[[1]])
+  cov_mats <- lapply(covs, function(x) as.vector(terra::as.matrix(x, wide = FALSE)))
+  cov_mats[[1]][seq(1, n_cells, by = 11)] <- NA_real_
+  mask_mat <- matrix(ifelse(terra::values(covs$d2c) < 2.5, 1, 0), ncol = 1)
+  set.seed(101)
+  b_std <- matrix(rnorm(40 * length(covs), 0, 0.2), nrow = 40, ncol = length(covs))
+  b_nest <- matrix(rnorm(20 * 10 * length(covs), 0, 0.2), nrow = 200, ncol = length(covs))
+
+  # Standard simulate_ud_cpp (m_inner = 1)
+  u1 <- langevinSSM:::simulate_ud_cpp(40L, n_cells, 1L, length(covs), b_std, cov_mats, FALSE, ncores = 1L, m_inner = 1L)
+  u2 <- langevinSSM:::simulate_ud_cpp(40L, n_cells, 1L, length(covs), b_std, cov_mats, FALSE, ncores = 2L, m_inner = 1L)
+  expect_equal(u1$mean_pi, u2$mean_pi, tolerance = 1e-12)
+  expect_equal(u1$M2_pi, u2$M2_pi, tolerance = 1e-12)
+
+  # Nested MC simulate_ud_cpp (m_inner = 10) vs manual R outer Welford
+  un1 <- langevinSSM:::simulate_ud_cpp(20L, n_cells, 1L, length(covs), b_nest, cov_mats, FALSE, ncores = 1L, m_inner = 10L)
+  un2 <- langevinSSM:::simulate_ud_cpp(20L, n_cells, 1L, length(covs), b_nest, cov_mats, FALSE, ncores = 2L, m_inner = 10L)
+  expect_equal(un1$mean_pi, un2$mean_pi, tolerance = 1e-12)
+  expect_equal(un1$M2_pi, un2$M2_pi, tolerance = 1e-12)
+  # Verify against manual outer loop
+  m_ref <- matrix(0, n_cells, 1); m2_ref <- matrix(0, n_cells, 1)
+  for (s in 1:20) {
+    sub <- b_nest[((s - 1L) * 10L + 1L):(s * 10L), , drop = FALSE]
+    v <- langevinSSM:::simulate_ud_cpp(10L, n_cells, 1L, length(covs), sub, cov_mats, FALSE, ncores = 1L, m_inner = 1L)$mean_pi
+    d1 <- v - m_ref; m_ref <- m_ref + d1 / s; m2_ref <- m2_ref + d1 * (v - m_ref)
+  }
+  expect_equal(un1$mean_pi, m_ref, tolerance = 1e-12)
+  expect_equal(un1$M2_pi, m2_ref, tolerance = 1e-12)
+
+  # Standard & nested MC simulate_regionprob_cpp (bit-identical across ncores)
+  r1 <- langevinSSM:::simulate_regionprob_cpp(40L, n_cells, 1L, length(covs), b_std, cov_mats, mask_mat, FALSE, ncores = 1L, m_inner = 1L)
+  r2 <- langevinSSM:::simulate_regionprob_cpp(40L, n_cells, 1L, length(covs), b_std, cov_mats, mask_mat, FALSE, ncores = 2L, m_inner = 1L)
+  expect_identical(r1, r2)
+
+  rn1 <- langevinSSM:::simulate_regionprob_cpp(20L, n_cells, 1L, length(covs), b_nest, cov_mats, mask_mat, FALSE, ncores = 1L, m_inner = 10L)
+  rn2 <- langevinSSM:::simulate_regionprob_cpp(20L, n_cells, 1L, length(covs), b_nest, cov_mats, mask_mat, FALSE, ncores = 2L, m_inner = 10L)
+  expect_identical(rn1, rn2)
+  r_ref <- matrix(NA_real_, 20L, 1L)
+  for (s in 1:20) {
+    sub <- b_nest[((s - 1L) * 10L + 1L):(s * 10L), , drop = FALSE]
+    r_ref[s, ] <- colMeans(langevinSSM:::simulate_regionprob_cpp(10L, n_cells, 1L, length(covs), sub, cov_mats, mask_mat, FALSE, ncores = 1L, m_inner = 1L), na.rm = TRUE)
+  }
+  expect_equal(rn1, r_ref, tolerance = 1e-12)
+})

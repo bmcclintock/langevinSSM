@@ -219,3 +219,14 @@ test_that("Spatial overlap buffer warning catches data close to the edge", {
   expect_warning(suppressMessages(prepareRaster(spatialCovs = covs, data = warn_data, coord = c("x", "y"))),
                  "close to the edge of 'spatialCovs' relative to their measurement error")
 })
+
+test_that("static and dynamic covariates together keep the layer times (also in the caller's rasters)", {
+  r <- terra::rast(nrows = 10, ncols = 10, ext = c(0, 100, 0, 100), vals = 1:100)
+  d <- c(r, r * 2, r * 3); terra::time(d) <- c(0, 5, 10)
+  covs <- list(a = r, d = d)
+  res <- prepareRaster(covs)
+  expect_equal(res$all_z_values, c(0, 0, 5, 10))
+  expect_equal(res$n_zvals_cov, c(1, 3))
+  expect_equal(terra::time(covs$d), c(0, 5, 10))
+  expect_equal(as.vector(res$raster_vals[, , 4]), as.vector(t(terra::as.matrix(r * 3, wide = TRUE))))
+})

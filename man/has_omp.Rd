@@ -18,13 +18,13 @@ has_omp(verbose = FALSE)
 }
 \description{
 Checks whether the installed copy of \pkg{langevinSSM} was compiled with OpenMP support, i.e. whether the
-\code{ncores} argument of \code{\link{fitLangevin}}, \code{\link{predLangevin}}, \code{\link{simLangevin}} and
-\code{\link{cAIC}} will actually use several threads.
+\code{ncores} argument of \code{\link{fitLangevin}}, \code{\link{predLangevin}}, \code{\link{simLangevin}},
+\code{\link{cAIC}}, \code{\link{getUD}} and \code{\link{regionProb}} will actually use several threads.
 }
 \details{
 The package has two compiled parts: the TMB library that evaluates the likelihood (used by \code{fitLangevin},
 \code{predLangevin}, \code{cAIC} and \code{simLangevin} for a fitted model) and the Rcpp library that contains
-the track simulator (\code{simLangevin}). For each part, the answer is read from the compiled code itself (was
+the track and Monte Carlo UD/region-probability simulators (\code{simLangevin}, \code{getUD}, \code{regionProb}). For each part, the answer is read from the compiled code itself (was
 OpenMP enabled when it was compiled?), so it is correct however OpenMP was enabled: through R's
 \code{SHLIB_OPENMP_CXXFLAGS} (Linux, Windows) or, on macOS, through the compiler flags in \file{~/.R/Makevars},
 e.g. (see \url{https://mac.r-project.org/openmp/})

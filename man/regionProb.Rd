@@ -11,7 +11,8 @@ regionProb(
   nSims = 0,
   level = 0.95,
   individual = NULL,
-  show_progress = TRUE
+  show_progress = TRUE,
+  ncores = getOption("langevinSSM.ncores", 1L)
 )
 }
 \arguments{
@@ -28,6 +29,8 @@ regionProb(
 \item{individual}{Optional vector of individual IDs (character or numeric) to calculate individual-level probabilities for hierarchical models. If \code{NULL} (default), only the population-level probability is calculated. Default: \code{NULL}.}
 
 \item{show_progress}{Logical. If \code{TRUE}, displays a progress bar and messages. Default: \code{TRUE}.}
+
+\item{ncores}{Number of OpenMP threads used for Monte Carlo regional probability simulations when \code{nSims > 0} (requires OpenMP support, see \code{\link{has_omp}}). Default: \code{getOption("langevinSSM.ncores", 1L)}.}
 }
 \value{
 A \code{regLangevin} object (which is a list) containing the point estimate(s), Delta method SE, Monte Carlo SE/CIs, and the underlying spatial rasters (\code{prob_raster} and \code{mask}) used for plotting. If multiple individuals are requested, a named list of \code{regLangevin} objects is returned.

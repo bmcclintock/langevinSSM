@@ -3,6 +3,7 @@
 #ifndef langevinSSM_hpp
 #define langevinSSM_hpp
 
+#include <unordered_map>
 #include "include/raster_helpers.hpp"
 
 using namespace density;
@@ -15,16 +16,22 @@ using namespace density;
 //   kappa_2 = 2 (1 + e) / ((1 + e)(x - a) - a^2)     (eigenvalue -1; binding for x > 3.72)
 // Overdamped: lambda = 2 / (sigma^2 dt) (one-step removal; unstable above 2x this).
 template<class Type>
-Type lambda_stability_limit(Type sigma, Type gamma, Type dt, int process_model) {
-  if (process_model != 1) return Type(2.0) / (sigma * sigma * dt);
-  Type x = gamma * dt;
-  Type e = exp(-x);
-  Type a = -expm1(-x);
+Type lambda_stability_limit_from_em1(Type sigma, Type gamma, Type x, Type em1_x) {
+  Type a = -em1_x;
+  Type e = Type(1.0) + em1_x;
   Type k1 = a / (a - x * e);
   Type d2 = (Type(1.0) + e) * (x - a) - a * a;
   Type k2 = Type(2.0) * (Type(1.0) + e) / CppAD::CondExpGt(d2, Type(1e-12), d2, Type(1e-12));
   Type k = CppAD::CondExpLt(k1, k2, k1, k2);
   return k * gamma * gamma / (sigma * sigma);
+}
+
+template<class Type>
+Type lambda_stability_limit(Type sigma, Type gamma, Type dt, int process_model) {
+  if (process_model != 1) return Type(2.0) / (sigma * sigma * dt);
+  Type x = gamma * dt;
+  Type em1_x = expm1(-x);
+  return lambda_stability_limit_from_em1(sigma, gamma, x, em1_x);
 }
 
 #undef TMB_OBJECTIVE_PTR
@@ -149,7 +156,18 @@ template<class Type>
 struct PartPars {
   vector<Type> beta, l_tau, l_df, l_k, tau, df, k;
   Type log_sigma, log_gamma, log_lambda, l_psi, l_psi_maj, l_b_maj, l_b_min, l_rho_o;
-  Type psi, psi_maj, b_maj, b_min, rho_o, sigma_sca, gamma, lambda_w;
+  Type psi, psi_maj, b_maj, b_min, rho_o, sigma_sca, s2, gamma, lambda_w;
+};
+
+// Cached per-(part, dt_step) transition coefficients so regular or repeated dt steps tape
+// the parameter-only algebra once per unique dt per part instead of once per time step.
+template<class Type>
+struct StepCoeffs {
+  Type lambda_t;
+  // Underdamped
+  Type exp_gdt, term1, cB, cV, qa, qb, qc, const_term;
+  // Overdamped
+  Type c_drift, half_inv_var;
 };
 
 template<class Type>
@@ -371,26 +389,24 @@ Type langevinSSM(objective_function<Type>* obj)
 #endif
 #define LSSM_IN(p) (sel == -1 || (sel >= 0 && grp[p] == sel))   // is part p taped here?
 
-  // Create map of unique IDs to track lengths
+  // Create map of unique IDs to track lengths (O(N), no repeated reallocations)
   int curr_id = ID(0);
   int track_start = 0;
-  vector<int> track_starts(1);
-  vector<int> track_lengths(1);
-  track_starts(0) = 0;
+  std::vector<int> track_starts;
+  std::vector<int> track_lengths;
+  track_starts.push_back(0);
 
   // Find track starts and lengths
   for(int i = 1; i < timeSteps; i++) {
     if(ID(i) != curr_id) {
-      track_lengths(track_lengths.size()-1) = i - track_start;
-      track_starts.conservativeResize(track_starts.size()+1);
-      track_lengths.conservativeResize(track_lengths.size()+1);
-      track_starts(track_starts.size()-1) = i;
+      track_lengths.push_back(i - track_start);
+      track_starts.push_back(i);
       track_start = i;
       curr_id = ID(i);
     }
   }
   // Add length of last track
-  track_lengths(track_lengths.size()-1) = timeSteps - track_start;
+  track_lengths.push_back(timeSteps - track_start);
 
   // Transform parameters (reported values)
   Type sigma = exp(log_sigma + log(scale_factor));   // Original scale
@@ -398,14 +414,21 @@ Type langevinSSM(objective_function<Type>* obj)
   Type gamma = exp(log_gamma);
 
   // Parameters of each part: copies (in reverse order of the parts, see above), then the transforms.
+  // When n_parts == 1 there is always one tape regardless of ncores, so PartCopyOp is not needed.
   std::vector<PartPars<Type> > P(n_parts);
   for (int p = n_parts - 1; p >= 0; p--) {
     if (!LSSM_IN(p)) continue;
-    langevin_raster::PartCopier cp;
     PartPars<Type>& q = P[p];
-    q.beta = cp.vec(beta); q.log_sigma = cp(log_sigma); q.log_gamma = cp(log_gamma); q.log_lambda = cp(log_lambda);
-    q.l_psi = cp(l_psi); q.l_psi_maj = cp(l_psi_maj); q.l_b_maj = cp(l_b_maj); q.l_b_min = cp(l_b_min);
-    q.l_tau = cp.vec(l_tau); q.l_rho_o = cp(l_rho_o); q.l_df = cp.vec(l_df); q.l_k = cp.vec(l_k);
+    if (n_parts == 1) {
+      q.beta = beta; q.log_sigma = log_sigma; q.log_gamma = log_gamma; q.log_lambda = log_lambda;
+      q.l_psi = l_psi; q.l_psi_maj = l_psi_maj; q.l_b_maj = l_b_maj; q.l_b_min = l_b_min;
+      q.l_tau = l_tau; q.l_rho_o = l_rho_o; q.l_df = l_df; q.l_k = l_k;
+    } else {
+      langevin_raster::PartCopier cp;
+      q.beta = cp.vec(beta); q.log_sigma = cp(log_sigma); q.log_gamma = cp(log_gamma); q.log_lambda = cp(log_lambda);
+      q.l_psi = cp(l_psi); q.l_psi_maj = cp(l_psi_maj); q.l_b_maj = cp(l_b_maj); q.l_b_min = cp(l_b_min);
+      q.l_tau = cp.vec(l_tau); q.l_rho_o = cp(l_rho_o); q.l_df = cp.vec(l_df); q.l_k = cp.vec(l_k);
+    }
   }
   for (int p = 0; p < n_parts; p++) {
     if (!LSSM_IN(p)) continue;
@@ -419,6 +442,7 @@ Type langevinSSM(objective_function<Type>* obj)
     q.df = exp(q.l_df);
     q.k = exp(q.l_k);
     q.sigma_sca = exp(q.log_sigma);
+    q.s2 = q.sigma_sca * q.sigma_sca;
     q.gamma = exp(q.log_gamma);
     q.lambda_w = barrier_penalty;
     if (lambda_mode == 1) q.lambda_w = lambda_stability_limit(q.sigma_sca, q.gamma, median_dt, process_model);
@@ -448,18 +472,49 @@ Type langevinSSM(objective_function<Type>* obj)
   if (sel != -2 && (barrier_penalty > Type(0.0) || lambda_mode > 0))
     barrier_spline = langevin_raster::share_table(build_barrier_spline(barrier_dist, raster_resolution, raster_extent, spline_degree, asDouble(barrier_onset)));
 
-  std::vector<int> f_lay, f_ci; std::vector<double> f_wl;   // per-step covariate layers / time weights
+  // Check if all covariates are static so layer weights and lay_ptr are computed once.
+  bool all_static_covs = true;
+  for (int i = 0; i < n_covs; i++) if (n_zvals_cov(i) > 1) { all_static_covs = false; break; }
+  std::vector<int> f_lay, f_ci; std::vector<double> f_wl;
+  std::shared_ptr<const std::vector<int> > lay_ptr;
+  if (all_static_covs) {
+    cov_layer_weights(0.0, all_z_values, n_zvals_cov, cov_offset, n_covs, f_lay, f_wl, f_ci);
+    lay_ptr = std::make_shared<const std::vector<int> >(f_lay);
+  }
+
+  // Precompute smoothGradient ring unit offsets and DATA scalars once outside the track loop.
+  const int n_ring_pts = smoothGradient ? (int) weights.size() : 0;
+  std::vector<double> ring_cos, ring_sin, ring_w;
+  const double d_smooth_sigma = asDouble(smooth_sigma);
+  const double d_smooth_gamma = asDouble(smooth_gamma);
+  const double d_zetaScale = asDouble(zetaScale);
+  if (smoothGradient && n_ring_pts > 0) {
+    ring_w.resize(n_ring_pts);
+    for (int ip = 0; ip < n_ring_pts; ip++) ring_w[ip] = asDouble(weights(ip));
+    ring_cos.resize(n_ring_pts - 1);
+    ring_sin.resize(n_ring_pts - 1);
+    for (int ip = 0; ip < n_ring_pts - 1; ip++) {
+      double angle = (n_ring_pts == 9) ? M_PI * (2.0 * ip + 1.0) / 8.0 : M_PI * (2.0 * ip + 1.0) / 4.0;
+      ring_cos[ip] = std::cos(angle);
+      ring_sin[ip] = std::sin(angle);
+    }
+  }
+
+  // Per-part cache of step transition coefficients keyed by double dt_step.
+  std::vector<std::unordered_map<double, StepCoeffs<Type> > > step_cache(n_parts);
+  const langevin_raster::SplinePtr nobar;
 
   // Process model - loop over tracks
-  for(int id = 0; id < track_starts.size(); id++) {
-    int start_idx = track_starts(id);
-    int track_length = track_lengths(id);
+  for(size_t id = 0; id < track_starts.size(); id++) {
+    int start_idx = track_starts[id];
+    int track_length = track_lengths[id];
 
     // Add prior on initial velocities for underdamped model only
     if(process_model == 1 && LSSM_IN(pt(start_idx))) {
       const PartPars<Type>& q = P[pt(start_idx)];
+      Type sd_v0 = q.sigma_sca / sqrt(Type(2.0) * q.gamma);
       for(int i = 0; i < 2; i++) {
-        part_nll(pt(start_idx)) -= dnorm(vel(i,start_idx), Type(0.0), q.sigma_sca / sqrt(Type(2.0) * q.gamma), true);
+        part_nll(pt(start_idx)) -= dnorm(vel(i,start_idx), Type(0.0), sd_v0, true);
       }
     }
 
@@ -469,12 +524,49 @@ Type langevinSSM(objective_function<Type>* obj)
       Type dt_step = delta_t(idx+1);
 
       if(skip_step(idx+1) == 1) continue;
-      if(!LSSM_IN(pt(idx+1))) continue;   // step of another part: not taped here
-      const PartPars<Type>& q = P[pt(idx+1)];   // parameters of the step's part
+      const int p_step = pt(idx+1);
+      if(!LSSM_IN(p_step)) continue;   // step of another part: not taped here
+      const PartPars<Type>& q = P[p_step];   // parameters of the step's part
       const Type& sigma_sca = q.sigma_sca;
+      const Type& s2 = q.s2;
       const Type& gamma = q.gamma;
       const vector<Type>& beta = q.beta;
-      Type s2 = pow(sigma_sca, Type(2.0));
+
+      // Look up or compute per-(part, dt) transition coefficients (and tied lambda_t).
+      const double dt_d = asDouble(dt_step);
+      auto& pcache = step_cache[p_step];
+      auto it = pcache.find(dt_d);
+      if (it == pcache.end()) {
+        StepCoeffs<Type> sc;
+        if (process_model == 1) {
+          Type gdt = gamma * dt_step;
+          Type em1_gdt = expm1(-gdt);
+          Type exp_gdt = Type(1.0) + em1_gdt;
+          Type em1_2gdt = em1_gdt * (Type(2.0) + em1_gdt);
+          Type term1 = -em1_gdt / gamma;
+          Type var_x = s2 / (gamma * gamma) * (Type(2.0) * gdt + Type(4.0) * em1_gdt - em1_2gdt);
+          Type var_v = -s2 * em1_2gdt;
+          Type cov_xv = s2 / gamma * (em1_gdt * em1_gdt);
+          Type det_S = var_x * var_v - cov_xv * cov_xv;
+          Type inv_det = Type(1.0) / det_S;
+          sc.exp_gdt = exp_gdt;
+          sc.term1 = term1;
+          sc.qa = Type(0.5) * var_v * inv_det;
+          sc.qb = -cov_xv * inv_det;
+          sc.qc = Type(0.5) * var_x * inv_det;
+          sc.cB = s2 / gamma * (dt_step - term1);
+          sc.cV = s2 * term1;
+          sc.const_term = log(det_S) + Type(2.0 * log(2.0 * M_PI));
+          sc.lambda_t = (lambda_mode == 1) ? lambda_stability_limit_from_em1(sigma_sca, gamma, gdt, em1_gdt) : q.lambda_w;
+        } else {
+          sc.c_drift = Type(0.5) * s2 * dt_step;
+          sc.half_inv_var = Type(0.5) / (s2 * dt_step);
+          sc.const_term = Type(log(2.0 * M_PI) + std::log(dt_d)) + Type(2.0) * q.log_sigma;
+          sc.lambda_t = (lambda_mode == 1) ? (Type(2.0) / (s2 * dt_step)) : q.lambda_w;
+        }
+        it = pcache.emplace(dt_d, sc).first;
+      }
+      const StepCoeffs<Type>& sc = it->second;
 
       Type nll_t = Type(0.0);   // contribution of this step (added to nll once, below)
 
@@ -483,83 +575,42 @@ Type langevinSSM(objective_function<Type>* obj)
       Type y_prev = mu(1,idx);
       Type z_prev = times(idx);
 
-      // Force h = grad log pi(x) - lambda_t grad B(x) = grad Phi, with the movement potential
-      //   Phi = sum_c beta_c S_c - lambda_t B
-      // evaluated by one fused operator per point (PotentialJetOp): its outputs are the partials of
-      // Phi itself rather than of every covariate layer, so the force costs the same number of taped
-      // operations whatever the number of covariates.
-      Type lambda_t = q.lambda_w;
-      if (lambda_mode == 1) lambda_t = lambda_stability_limit(sigma_sca, gamma, dt_step, process_model);
+      // Force h = grad log pi(x) - lambda_t grad B(x) = grad Phi, via PotentialJetOp.
+      const Type& lambda_t = sc.lambda_t;
       langevin_raster::SplinePtr bar_t;
       if (barrier_spline && asDouble(lambda_t) > 0.0) bar_t = barrier_spline;
-      cov_layer_weights(asDouble(z_prev), all_z_values, n_zvals_cov, cov_offset, n_covs, f_lay, f_wl, f_ci);
+      if (!all_static_covs) {
+        cov_layer_weights(asDouble(z_prev), all_z_values, n_zvals_cov, cov_offset, n_covs, f_lay, f_wl, f_ci);
+        if (!lay_ptr || *lay_ptr != f_lay) lay_ptr = std::make_shared<const std::vector<int> >(f_lay);
+      }
       Type h0 = Type(0.0), h1 = Type(0.0);
       if (smoothGradient) {
         // Ring average of the covariate force (see calculate_smooth_gradient); barrier at the center only.
-        Type rad = smooth_gradient_radius(smooth_sigma, smooth_gamma, dt_step, Type(weights(0)), zetaScale, process_model);
-        potential_force(x_prev, y_prev, cov_spline, f_lay, f_wl, f_ci, beta, asDouble(weights(0)), bar_t, lambda_t, h0, h1);
-        int n_points = weights.size();
-        langevin_raster::SplinePtr nobar;
-        for (int ip = 0; ip < n_points - 1; ip++) {
-          Type angle = (n_points == 9) ? Type(M_PI) * (Type(2.0) * ip + Type(1.0)) / Type(8.0)
-            : Type(M_PI) * (Type(2.0) * ip + Type(1.0)) / Type(4.0);
-          potential_force(Type(x_prev + rad * cos(angle)), Type(y_prev + rad * sin(angle)), cov_spline, f_lay, f_wl, f_ci,
-                          beta, asDouble(weights(ip + 1)), nobar, lambda_t, h0, h1);
+        const double rad = smooth_gradient_radius_double(d_smooth_sigma, d_smooth_gamma, dt_d,
+                                                         ring_w[0], d_zetaScale, process_model);
+        potential_force_ptr(x_prev, y_prev, cov_spline, lay_ptr, f_wl, f_ci, beta, ring_w[0], bar_t, lambda_t, h0, h1);
+        for (int ip = 0; ip < n_ring_pts - 1; ip++) {
+          potential_force_ptr(Type(x_prev + Type(rad * ring_cos[ip])), Type(y_prev + Type(rad * ring_sin[ip])),
+                              cov_spline, lay_ptr, f_wl, f_ci, beta, ring_w[ip + 1], nobar, lambda_t, h0, h1);
         }
       } else {
-        potential_force(x_prev, y_prev, cov_spline, f_lay, f_wl, f_ci, beta, 1.0, bar_t, lambda_t, h0, h1);
+        potential_force_ptr(x_prev, y_prev, cov_spline, lay_ptr, f_wl, f_ci, beta, 1.0, bar_t, lambda_t, h0, h1);
       }
-      vector<Type> h(2);
-      h(0) = h0; h(1) = h1;
 
       if(process_model == 1) {  // Underdamped
-        Type gdt = gamma * dt_step;
-        Type exp_gdt = exp(-gdt);
-
-        Type em1_gdt  = expm1(-gdt);
-        Type em1_2gdt = expm1(-Type(2.0) * gdt);
-
-        // (1 - exp(-gdt))/gamma, reused in both means
-        Type term1 = -em1_gdt / gamma;
-
-        // Variance terms
-        Type var_x = s2/(gamma*gamma) * (Type(2.0)*gdt + Type(4.0)*em1_gdt - em1_2gdt);
-        Type var_v = -s2 * em1_2gdt;
-        Type cov_xv = s2/gamma * (em1_gdt * em1_gdt);
-
-        // The two coordinates are independent with the SAME 2x2 covariance, so its inverse and
-        // log-determinant are computed once per step (closed form) rather than by two MVNORM calls.
-        // Per coordinate this is exactly MVNORM(Sigma)(nu) = 0.5 log|Sigma| + 0.5 nu' Sigma^-1 nu + log(2 pi).
-        // Every quantity below except nx and nv depends only on parameters and dt, so the terms that
-        // depend on the latent states (which drive the size of the inner Hessian tape) are minimal.
-        Type det_S = var_x * var_v - cov_xv * cov_xv;
-        Type qa = Type(0.5) * var_v / det_S;    // 0.5 * (Sigma^-1)_11
-        Type qb = -cov_xv / det_S;              //       (Sigma^-1)_12   (counted twice in the quadratic form)
-        Type qc = Type(0.5) * var_x / det_S;    // 0.5 * (Sigma^-1)_22
-        Type cB = s2 / gamma * (dt_step - term1);   // coefficient of h in the position mean
-        Type cV = s2 * term1;                       // coefficient of h in the velocity mean
-        nll_t += log(det_S) + Type(2.0 * log(2.0 * M_PI));
-
-        for(int i = 0; i < 2; i++) {
-          // Position and velocity means:
-          //   mu_x_pred = mu + vel (1 - e^{-gdt})/gamma + s2 h / gamma (dt - (1 - e^{-gdt})/gamma)
-          //   mu_v_pred = vel e^{-gdt} + s2 h (1 - e^{-gdt})/gamma
-          Type nx = mu(i,idx+1) - (mu(i,idx) + vel(i,idx) * term1 + h(i) * cB);
-          Type nv = vel(i,idx+1) - (vel(i,idx) * exp_gdt + h(i) * cV);
-          nll_t += nx * (qa * nx + qb * nv) + qc * nv * nv;
-        }
+        nll_t += sc.const_term;
+        Type nx0 = mu(0,idx+1) - (x_prev + vel(0,idx) * sc.term1 + h0 * sc.cB);
+        Type nv0 = vel(0,idx+1) - (vel(0,idx) * sc.exp_gdt + h0 * sc.cV);
+        nll_t += nx0 * (sc.qa * nx0 + sc.qb * nv0) + sc.qc * nv0 * nv0;
+        Type nx1 = mu(1,idx+1) - (y_prev + vel(1,idx) * sc.term1 + h1 * sc.cB);
+        Type nv1 = vel(1,idx+1) - (vel(1,idx) * sc.exp_gdt + h1 * sc.cV);
+        nll_t += nx1 * (sc.qa * nx1 + sc.qb * nv1) + sc.qc * nv1 * nv1;
       } else {  // Overdamped
-
-        // Expected locations (simplified case of underdamped as γ → ∞)
-        Type Ex = x_prev + s2 * dt_step / Type(2.0) * h(0);
-        Type Ey = y_prev + s2 * dt_step / Type(2.0) * h(1);
-
-        Type sd = sigma_sca * sqrt(dt_step);
-
-        nll_t -= (dnorm(mu(0,idx+1), Ex, sd, true) +
-          dnorm(mu(1,idx+1), Ey, sd, true));
+        Type dx = mu(0,idx+1) - (x_prev + sc.c_drift * h0);
+        Type dy = mu(1,idx+1) - (y_prev + sc.c_drift * h1);
+        nll_t += sc.const_term + sc.half_inv_var * (dx * dx + dy * dy);
       }
-      part_nll(pt(idx+1)) += nll_t;
+      part_nll(p_step) += nll_t;
     }
   }
 
@@ -681,6 +732,9 @@ Type langevinSSM(objective_function<Type>* obj)
   }
 
   // OBSERVATION MODEL
+  const double d_ell_ref_maj = asDouble(ell_ref_maj);
+  const double d_ell_ref_min = asDouble(ell_ref_min);
+  const bool osa_on = keep.osa_active();
   for(int i = 0; i < timeSteps; ++i) {
     if(isd(i) == 1 && LSSM_IN(pt(i))) {
       const PartPars<Type>& q = P[pt(i)];   // parameters of the observation's part
@@ -693,151 +747,122 @@ Type langevinSSM(objective_function<Type>* obj)
       const vector<Type>& df = q.df;
       const vector<Type>& k = q.k;
       Type nll_i = Type(0.0);   // contribution of this observation (added to nll once, below)
-      matrix<Type> cov_obs(2, 2);
-      cov_obs.setZero();
+      Type varX = Type(0.0), varY = Type(0.0), covXY = Type(0.0);
       if(obs_mod(i) == 0) {
         // Argos Least Squares and GPS observations (tau of the observation's tau group)
         int g = tau_group(i);
         Type s = tau(2 * g) * K(i,0);
-        Type q = tau(2 * g + 1) * K(i,1);
-        cov_obs(0,0) = s * s;
-        cov_obs(1,1) = q * q;
-        cov_obs(0,1) = s * q * rho_o;
-        cov_obs(1,0) = cov_obs(0,1);
+        Type qv = tau(2 * g + 1) * K(i,1);
+        varX = s * s;
+        varY = qv * qv;
+        covXY = s * qv * rho_o;
       } else if(obs_mod(i) == 1) {
         // Argos Kalman Filter observations
         // Effective axes: power law relative to the reference lengths (identity when psi_maj = b_maj = b_min = 1)
         Type Ma = smaj(i);
         Type ma = smin(i) * psi;
         if (ell_power == 1) {
-          Ma = psi_maj * ell_ref_maj * exp(b_maj * log(smaj(i) / ell_ref_maj));
-          ma = psi * ell_ref_min * exp(b_min * log(smin(i) / ell_ref_min));
+          const double l_smaj = std::log(asDouble(smaj(i)) / d_ell_ref_maj);
+          const double l_smin = std::log(asDouble(smin(i)) / d_ell_ref_min);
+          Ma = psi_maj * Type(d_ell_ref_maj) * exp(b_maj * Type(l_smaj));
+          ma = psi * Type(d_ell_ref_min) * exp(b_min * Type(l_smin));
         }
-        Type z = sqrt(Type(2.0));
-        Type s2c = sin(eor(i)) * sin(eor(i));
-        Type c2c = cos(eor(i)) * cos(eor(i));
-        Type M2  = (Ma / z) * (Ma / z);
-        Type m2 = (ma / z) * (ma / z);
-        cov_obs(0,0) = (M2 * s2c + m2 * c2c);
-        cov_obs(1,1) = (M2 * c2c + m2 * s2c);
-        cov_obs(0,1) = (0.5 * (Ma * Ma - ma * ma)) * cos(eor(i)) * sin(eor(i));
-        cov_obs(1,0) = cov_obs(0,1);
+        const double eor_d = asDouble(eor(i));
+        const double se = std::sin(eor_d), ce = std::cos(eor_d);
+        const double s2c = se * se, c2c = ce * ce, sc = se * ce;
+        Type M2 = Type(0.5) * Ma * Ma;
+        Type m2 = Type(0.5) * ma * ma;
+        varX = M2 * Type(s2c) + m2 * Type(c2c);
+        varY = M2 * Type(c2c) + m2 * Type(s2c);
+        covXY = (M2 - m2) * Type(sc);
       }
-
-      // TMB oneStepPredict Bivariate Decomposition
-      Type varX = cov_obs(0,0);
-      Type varY = cov_obs(1,1);
-      Type covXY = cov_obs(0,1);
-
-      Type sdX = sqrt(varX);
-      Type sdY = sqrt(varY);
 
       Type x_obs = Y(0,i);
       Type y_obs = Y(1,i);
       Type mu_x = mu(0,i);
       Type mu_y = mu(1,i);
 
-      Type kX = keep(0,i);
-      Type kY = keep(1,i);
-      // oneStepPredict(method = "cdf") passes 3*n indicators (keep, lower, upper);
-      // the CDF terms are only recorded on the tape in that case.
-      // (the lower/upper indicators are AD variables only under method = "cdf").
-      bool osa_cdf = keep.osa_active() &&
-        (CppAD::Variable(keep.cdf_lower(0,i)) || CppAD::Variable(keep.cdf_lower(1,i)));
+      Type inv_varX = Type(1.0) / varX;
+      Type slope = covXY * inv_varX;
+      Type var_y_given_x = varY - covXY * slope;
 
       Type df_i = df(df_group(i));   // tail parameters of the observation's groups
       Type k_i = k(k_group(i));
       int dist_i = dist_obs(i);
 
-      if (!keep.osa_active() && dist_i <= 1) {
-        // Model fitting (no OSA residuals): all keep indicators are 1, so the marginal x conditional
-        // decompositions below reduce to the joint bivariate density, evaluated directly
-        // (fewer operations on the latent locations).  With d2 = r' Sigma^-1 r, r = obs - mu:
-        //   Gaussian: log f = -log(2 pi) - 1/2 log|Sigma| - d2 / 2
-        //   t (df):   log f = -log(2 pi) - 1/2 log|Sigma| - (df + 2)/2 log(1 + d2 / df)
-        // (for the t, lgamma(df/2 + 1) - lgamma(df/2) - log(df pi) = -log(2 pi) exactly).
+      if (!osa_on && dist_i <= 1) {
+        // Model fitting (no OSA residuals): joint bivariate density evaluated directly.
         Type dx = x_obs - mu_x;
-        Type ey = (y_obs - mu_y) - (covXY / varX) * dx;
-        Type var_y_given_x = varY - covXY * covXY / varX;
-        Type d2 = dx * dx / varX + ey * ey / var_y_given_x;
+        Type ey = (y_obs - mu_y) - slope * dx;
+        Type inv_var_ygx = Type(1.0) / var_y_given_x;
+        Type d2 = dx * dx * inv_varX + ey * ey * inv_var_ygx;
         Type ll_c = -Type(log(2.0 * M_PI)) - Type(0.5) * log(varX * var_y_given_x);
         if (dist_i == 0) nll_i -= ll_c - Type(0.5) * d2;
         else nll_i -= ll_c - Type(0.5) * (df_i + Type(2.0)) * log(Type(1.0) + d2 / df_i);
-      } else if (dist_i == 0) {
-        // Gaussian Model
-        nll_i -= kX * dnorm(x_obs, mu_x, sdX, true);
-        Type mu_y_cond = mu_y + kX * (covXY / varX) * (x_obs - mu_x);
-        Type sd_y_cond = sqrt(varY - kX * (covXY * covXY / varX));
-        nll_i -= kY * dnorm(y_obs, mu_y_cond, sd_y_cond, true);
-        if (osa_cdf) {
-          Type lF, lS;
-          log_pnorm_both((x_obs - mu_x) / sdX, lF, lS);
-          nll_i -= keep.cdf_lower(0,i) * lF + keep.cdf_upper(0,i) * lS;
-          log_pnorm_both((y_obs - mu_y_cond) / sd_y_cond, lF, lS);
-          nll_i -= keep.cdf_lower(1,i) * lF + keep.cdf_upper(1,i) * lS;
-        }
-      } else if (dist_i == 1) {
-        // Bivariate t-distribution model, written as marginal(x) * conditional(y | x)
-        // so that it is a smooth function of the OSA indicators kX and kY.
-        // (Do NOT branch on kX/kY with 'if': the branch is fixed when the AD tape is
-        // recorded, with keep = 1, so oneStepPredict could never switch data terms off.)
-        //   x            ~ t_df(mu_x, varX)
-        //   y | x        ~ t_{df_i+1}(mu_y + covXY/varX * dx,
-        //                           (df_i + dx^2/varX)/(df_i + 1) * (varY - covXY^2/varX))
-        // With kX = kY = 1 this equals the joint bivariate t density exactly.
+      } else if (!osa_on && dist_i == 2) {
+        // Pseudo-Huber model (no OSA residuals): joint bivariate density evaluated directly.
         Type dx = x_obs - mu_x;
-        Type ll_x = dt(dx / sdX, df_i, true) - log(sdX);
-
-        Type var_y_given_x = varY - covXY * covXY / varX;
-        Type mu_y_cond = mu_y + kX * (covXY / varX) * dx;
-        Type scale2_y = kX * ((df_i + dx * dx / varX) / (df_i + Type(1.0))) * var_y_given_x
-        + (Type(1.0) - kX) * varY;
-        Type df_y = df_i + kX;
-        Type ll_y = dt((y_obs - mu_y_cond) / sqrt(scale2_y), df_y, true) - Type(0.5) * log(scale2_y);
-
-        nll_i -= kX * ll_x + kY * ll_y;
-        if (osa_cdf) {
-          Type lF, lS;
-          log_pt_both(dx / sdX, df_i, lF, lS);
-          nll_i -= keep.cdf_lower(0,i) * lF + keep.cdf_upper(0,i) * lS;
-          log_pt_both((y_obs - mu_y_cond) / sqrt(scale2_y), df_y, lF, lS);
-          nll_i -= keep.cdf_lower(1,i) * lF + keep.cdf_upper(1,i) * lS;
-        }
-      } else if (dist_i == 2) {
-        // Pseudo-Huber model (bivariate hyperbolic distribution):
-        //   -log f = k sqrt(k^2 + d2) - k^2 + log(2 pi) + 1/2 log|Sigma| + log(1 + 1/k^2),
-        // with d2 = r' Sigma^-1 r and r = obs - mu. It is quadratic (Gaussian) for d << k and
-        // linear in d for d >> k (exponential tails). sqrt(k^2 + d2) is a norm of (k, Sigma^-1/2 r), so
-        // -log f is convex in mu: the observation model can never make the inner (latent state)
-        // problem non-convex, unlike the t-distribution. As k -> Inf it tends to the Gaussian.
-        // Written as kX * log f(x) + kY * log f(y | x) so that it is smooth in the OSA indicators.
-        // Exactly:
-        //   x / sdX                       ~ GH(lambda = 3/2, chi = k^2, psi = k^2)
-        //   (y - mu_y|x) / sd_y|x | x     ~ GH(lambda = 1,   chi = k^2 + (x/sdX)^2, psi = k^2)
-        // log f(y | x) is evaluated as log f(x, y) - log f(x), and log f(x) (Bessel functions) is only
-        // recorded on the tape when OSA residuals are being computed.
-        Type dx = x_obs - mu_x;
-        Type dy = y_obs - mu_y;
-        Type var_y_given_x = varY - covXY * covXY / varX;
-        Type det = varX * var_y_given_x;
-        Type d2 = dx * dx / varX + pow(dy - (covXY / varX) * dx, 2) / var_y_given_x;
+        Type ey = (y_obs - mu_y) - slope * dx;
+        Type inv_var_ygx = Type(1.0) / var_y_given_x;
+        Type d2 = dx * dx * inv_varX + ey * ey * inv_var_ygx;
         Type k2 = k_i * k_i;
-        // k sqrt(k^2 + d2) - k^2 written as k d2 / (sqrt(k^2 + d2) + k): identical, but free of the
-        // catastrophic cancellation that makes the objective (and gradient) noisy for large k.
-        Type ll_joint = -(k_i * d2 / (sqrt(k2 + d2) + k_i)) - log(Type(2.0 * M_PI)) - Type(0.5) * log(det) -
-          log1p(Type(1.0) / k2);
-        if (!keep.osa_active()) {
-          nll_i -= ll_joint;
-        } else {
+        Type ll_joint = -(k_i * d2 / (sqrt(k2 + d2) + k_i)) - Type(log(2.0 * M_PI)) -
+          Type(0.5) * log(varX * var_y_given_x) - log1p(Type(1.0) / k2);
+        nll_i -= ll_joint;
+      } else {
+        Type sdX = sqrt(varX);
+        Type sdY = sqrt(varY);
+        Type kX = keep(0,i);
+        Type kY = keep(1,i);
+        bool osa_cdf = CppAD::Variable(keep.cdf_lower(0,i)) || CppAD::Variable(keep.cdf_lower(1,i));
+
+        if (dist_i == 0) {
+          // Gaussian Model (OSA)
+          nll_i -= kX * dnorm(x_obs, mu_x, sdX, true);
+          Type mu_y_cond = mu_y + kX * slope * (x_obs - mu_x);
+          Type sd_y_cond = sqrt(varY - kX * (covXY * slope));
+          nll_i -= kY * dnorm(y_obs, mu_y_cond, sd_y_cond, true);
+          if (osa_cdf) {
+            Type lF, lS;
+            log_pnorm_both((x_obs - mu_x) / sdX, lF, lS);
+            nll_i -= keep.cdf_lower(0,i) * lF + keep.cdf_upper(0,i) * lS;
+            log_pnorm_both((y_obs - mu_y_cond) / sd_y_cond, lF, lS);
+            nll_i -= keep.cdf_lower(1,i) * lF + keep.cdf_upper(1,i) * lS;
+          }
+        } else if (dist_i == 1) {
+          // Bivariate t-distribution model (OSA)
+          Type dx = x_obs - mu_x;
+          Type ll_x = dt(dx / sdX, df_i, true) - log(sdX);
+          Type mu_y_cond = mu_y + kX * slope * dx;
+          Type scale2_y = kX * ((df_i + dx * dx * inv_varX) / (df_i + Type(1.0))) * var_y_given_x
+            + (Type(1.0) - kX) * varY;
+          Type df_y = df_i + kX;
+          Type ll_y = dt((y_obs - mu_y_cond) / sqrt(scale2_y), df_y, true) - Type(0.5) * log(scale2_y);
+          nll_i -= kX * ll_x + kY * ll_y;
+          if (osa_cdf) {
+            Type lF, lS;
+            log_pt_both(dx / sdX, df_i, lF, lS);
+            nll_i -= keep.cdf_lower(0,i) * lF + keep.cdf_upper(0,i) * lS;
+            log_pt_both((y_obs - mu_y_cond) / sqrt(scale2_y), df_y, lF, lS);
+            nll_i -= keep.cdf_lower(1,i) * lF + keep.cdf_upper(1,i) * lS;
+          }
+        } else if (dist_i == 2) {
+          // Pseudo-Huber model (OSA)
+          Type dx = x_obs - mu_x;
+          Type dy = y_obs - mu_y;
+          Type ey = dy - slope * dx;
+          Type inv_var_ygx = Type(1.0) / var_y_given_x;
+          Type d2 = dx * dx * inv_varX + ey * ey * inv_var_ygx;
+          Type k2 = k_i * k_i;
+          Type ll_joint = -(k_i * d2 / (sqrt(k2 + d2) + k_i)) - Type(log(2.0 * M_PI)) -
+            Type(0.5) * log(varX * var_y_given_x) - log1p(Type(1.0) / k2);
           Type zx = dx / sdX;
           Type ll_x = log_dgh1(zx, Type(1.5), k2, k2) - log(sdX);
           Type ll_ymarg = log_dgh1(dy / sdY, Type(1.5), k2, k2) - log(sdY);
           Type ll_y = kX * (ll_joint - ll_x) + (Type(1.0) - kX) * ll_ymarg;
           nll_i -= kX * ll_x + kY * ll_y;
           if (osa_cdf) {
-            // x / sdX ~ GH(3/2, k^2, k^2). Given x (kX = 1) the standardised y | x ~ GH(1, k^2 + zx^2, k^2);
-            // without x (kX = 0) y / sdY ~ GH(3/2, k^2, k^2). Blended smoothly in kX, exact at kX = 0 and 1.
-            Type zy = (dy - kX * (covXY / varX) * dx) / sqrt(kX * var_y_given_x + (Type(1.0) - kX) * varY);
+            Type zy = (dy - kX * slope * dx) / sqrt(kX * var_y_given_x + (Type(1.0) - kX) * varY);
             Type lam_y = Type(1.5) - Type(0.5) * kX;
             Type chi_y = k2 + kX * zx * zx;
             Type lF = log_pgh1_upper(-zx, Type(1.5), k2, k2);

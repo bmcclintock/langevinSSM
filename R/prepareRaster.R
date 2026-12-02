@@ -76,7 +76,11 @@ prepareRaster <- function(spatialCovs, scaleFactor=1, time.unit="hours", data = 
     }
   }
 
-  rasterStack <- terra::rast(spatialCovs)
+  # Layer times are read before stacking: terra::rast() of a list that mixes layers with and without time values
+  # drops the times (and, with some terra versions, also clears them in the caller's SpatRasters, which share
+  # the underlying C++ object), so the stack is built from deep copies.
+  times_list <- lapply(spatialCovs, getRasterTimes, time.unit=time.unit)
+  rasterStack <- terra::rast(lapply(spatialCovs, terra::deepcopy))
 
   if (!is.null(data) && all(coord %in% names(data))) {
     cov_ext <- as.vector(terra::ext(rasterStack))
@@ -149,8 +153,6 @@ prepareRaster <- function(spatialCovs, scaleFactor=1, time.unit="hours", data = 
 
   # Permute to [ncol, nrow, nlayer] so it matches the C++ idx formula
   vals_array <- aperm(vals_array, c(2, 1, 3))
-
-  times_list <- lapply(spatialCovs, getRasterTimes, time.unit=time.unit)
 
   n_zvals_cov <- sapply(spatialCovs, terra::nlyr)
   cov_offset_R <- c(0, cumsum(n_zvals_cov)[-length(n_zvals_cov)])

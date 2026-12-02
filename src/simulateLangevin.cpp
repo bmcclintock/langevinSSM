@@ -1,6 +1,7 @@
 #include <cmath>
 #include <string>
 #include <vector>
+#include <algorithm>
 
 // [[Rcpp::depends(RcppArmadillo)]]
 #include <RcppArmadillo.h>
@@ -14,60 +15,85 @@ using namespace arma;
 #define IS_RCPP_BUILD
 #include "TMB/include/raster_helpers.hpp"
 
-// Multivariate normal with given standard normal vector z (no RNG use; safe inside threads).
-static arma::vec rmvnorm_z(const arma::vec& mean, const arma::mat& sigma, const arma::vec& z) {
-  arma::mat chol_sigma;
+// Closed-form 2x2 lower Cholesky factor L of symmetric [[s00, s01], [s01, s11]],
+// with symmetric 2x2 eigendecomposition fallback when floating-point truncation makes
+// the matrix slightly non-positive-definite (produces exact L*z or V*sqrt(D)*z).
+struct BivFactor {
+  double a00, a01, a10, a11;
+};
 
-  // Try Cholesky Decomposition first
-  if (arma::chol(chol_sigma, sigma)) {
-    return mean + arma::trans(chol_sigma) * z;
+static inline BivFactor factor_2x2(double s00, double s01, double s11) {
+  BivFactor F;
+  if (s00 > 0.0) {
+    double l00 = std::sqrt(s00);
+    double l10 = s01 / l00;
+    double rem = s11 - l10 * l10;
+    if (rem >= 0.0) {
+      F.a00 = l00; F.a01 = 0.0;
+      F.a10 = l10; F.a11 = std::sqrt(rem);
+      return F;
+    }
+    if (rem > -1e-12 * std::max(s11, 1.0)) {
+      F.a00 = l00; F.a01 = 0.0;
+      F.a10 = l10; F.a11 = 0.0;
+      return F;
+    }
   }
-
-  // If Cholesky fails due to floating-point truncation,
-  // safely compute using Eigen Decomposition (robust but slower)
-  arma::vec eigval;
-  arma::mat eigvec;
-
-  arma::eig_sym(eigval, eigvec, sigma);
-
-  // Clamp any microscopic negative eigenvalues to exactly 0
-  eigval.elem(arma::find(eigval < 0)).zeros();
-
-  return mean + eigvec * arma::diagmat(arma::sqrt(eigval)) * z;
-}
-
-// Helper function for multivariate normal sampling (Hybrid Approach)
-arma::vec rmvnorm(const arma::vec& mean, const arma::mat& sigma) {
-  int n = mean.n_elem;
-
-  // Generate standard normal random vector using R's RNG
-  arma::vec z(n);
-  for(int i = 0; i < n; i++) {
-    z(i) = R::rnorm(0, 1);
+  // Symmetric 2x2 eigendecomposition fallback
+  double tr = s00 + s11;
+  double diff = s00 - s11;
+  double disc = std::sqrt(diff * diff + 4.0 * s01 * s01);
+  double lam1 = 0.5 * (tr - disc);
+  double lam2 = 0.5 * (tr + disc);
+  double sl1 = lam1 > 0.0 ? std::sqrt(lam1) : 0.0;
+  double sl2 = lam2 > 0.0 ? std::sqrt(lam2) : 0.0;
+  double c, s;
+  if (std::fabs(s01) < 1e-15 * std::max(std::fabs(s00), std::fabs(s11))) {
+    if (s00 <= s11) { c = 1.0; s = 0.0; }
+    else { c = 0.0; s = 1.0; }
+  } else {
+    double v0 = lam1 - s11, v1 = s01;
+    double norm = std::hypot(v0, v1);
+    c = v0 / norm; s = v1 / norm;
   }
-  return rmvnorm_z(mean, sigma, z);
+  // Eigenvectors: [c, -s; s, c] -> A = V * diag(sl1, sl2)
+  F.a00 = c * sl1; F.a01 = -s * sl2;
+  F.a10 = s * sl1; F.a11 =  c * sl2;
+  return F;
 }
 
-// Helper function for multivariate t-distribution sampling
-arma::vec rmvt(const arma::vec& mean, const arma::mat& sigma, double df) {
-  arma::vec y = rmvnorm(arma::zeros(mean.n_elem), sigma);
-  double u = R::rchisq(df);
-  return mean + y * std::sqrt(df / u);
+// Stack-only bivariate draws preserving exact R RNG call order.
+static inline void draw_biv_norm(double mx, double my, double s00, double s01, double s11,
+                                 double& ox, double& oy) {
+  const double z0 = R::rnorm(0.0, 1.0);
+  const double z1 = R::rnorm(0.0, 1.0);
+  const BivFactor F = factor_2x2(s00, s01, s11);
+  ox = mx + F.a00 * z0 + F.a01 * z1;
+  oy = my + F.a10 * z0 + F.a11 * z1;
 }
 
-// Helper function for bivariate pseudo-Huber (hyperbolic) sampling with threshold k:
-// density proportional to exp(-k sqrt(k^2 + d^2)), d^2 = r' Sigma^-1 r. The Mahalanobis radius is
-// d = k sqrt(s^2 - 1), where s - 1 is a mixture of Exp(k^2) (weight k^2/(k^2+1)) and Gamma(2, k^2);
-// the direction is uniform.
-arma::vec rmvhyp(const arma::vec& mean, const arma::mat& sigma, double k) {
-  double k2 = k * k;
-  double t = (R::unif_rand() < k2 / (k2 + 1.0)) ? R::rexp(1.0 / k2) : R::rgamma(2.0, 1.0 / k2);
-  double s = 1.0 + t;
-  double d = k * std::sqrt(s * s - 1.0);
-  double ph = R::runif(0.0, 2.0 * M_PI);
-  arma::vec z = {d * std::cos(ph), d * std::sin(ph)};
-  arma::mat L = arma::chol(sigma, "lower");
-  return mean + L * z;
+static inline void draw_biv_t(double mx, double my, double s00, double s01, double s11, double df,
+                              double& ox, double& oy) {
+  double y0, y1;
+  draw_biv_norm(0.0, 0.0, s00, s01, s11, y0, y1);
+  const double u = R::rchisq(df);
+  const double sc = std::sqrt(df / u);
+  ox = mx + y0 * sc;
+  oy = my + y1 * sc;
+}
+
+static inline void draw_biv_hyp(double mx, double my, double s00, double s01, double s11, double k,
+                                double& ox, double& oy) {
+  const double k2 = k * k;
+  const double t = (R::unif_rand() < k2 / (k2 + 1.0)) ? R::rexp(1.0 / k2) : R::rgamma(2.0, 1.0 / k2);
+  const double s = 1.0 + t;
+  const double d = k * std::sqrt(s * s - 1.0);
+  const double ph = R::runif(0.0, 2.0 * M_PI);
+  const double z0 = d * std::cos(ph);
+  const double z1 = d * std::sin(ph);
+  const BivFactor F = factor_2x2(s00, s01, s11);
+  ox = mx + F.a00 * z0 + F.a01 * z1;
+  oy = my + F.a10 * z0 + F.a11 * z1;
 }
 
 // ---------------------------------------------------------------------------
@@ -78,8 +104,7 @@ arma::vec rmvhyp(const arma::vec& mean, const arma::mat& sigma, double k) {
 //   * all standard normal draws of an animal are made serially from R's RNG before the parallel loop,
 //     in exactly the order of the serial algorithm (per animal: 2 initial-velocity draws, then 2
 //     (overdamped) or 4 (underdamped) draws per step; animals in order).  The parallel loop only runs
-//     the deterministic recursion, so the result is bit-identical for any ncores, and identical to
-//     the serial simulator of previous versions for the same seed;
+//     the deterministic recursion, so the result is bit-identical for any ncores;
 //   * the parallel loop works on plain C++ buffers (no Rcpp objects are created or modified), and an
 //     error (position out of bounds, failed decomposition) is stored and re-thrown after the loop, for
 //     the first failing animal.
@@ -101,15 +126,24 @@ struct SimOut {
   explicit SimOut(size_t n) : id(n), time(n), dt(n), mux(n), muy(n), velx(n), vely(n) {}
 };
 
+struct DynCovInfo {
+  double beta;
+  int dyn_offset;      // starting layer index in dyn_spline
+  int z_offset;        // starting index in dyn_z_values
+  int n_zvals;
+};
+
 struct SimEnv {
   int model;
   double gamma, sigma;
-  std::vector<double> beta;
-  langevin_raster::SplinePtr cov_spline, barrier_spline;
-  const NumericVector* all_z_values;
-  const IntegerVector* n_zvals_cov;
-  const IntegerVector* cov_offset;
-  int n_covs;
+  // Static covariates are linearly pre-combined (weighted by beta) into a single spline layer.
+  langevin_raster::SplinePtr static_spline;
+  bool has_static = false;
+  // Dynamic covariates (if any) are kept in dyn_spline with plain C++ metadata (thread safe).
+  langevin_raster::SplinePtr dyn_spline;
+  std::vector<DynCovInfo> dyn_covs;
+  std::vector<double> dyn_z_values;
+  langevin_raster::SplinePtr barrier_spline;
   double xmin, xmax, ymin, ymax;
 };
 
@@ -131,7 +165,7 @@ inline bool out_of_bounds(double x, double y, const SimEnv& E) {
 std::string sim_one_track(int i, const SimTrack& tr, const double* z, const SimEnv& E, SimOut& O) {
   const size_t s0 = tr.start;
   const double sigma = E.sigma, gamma = E.gamma, s2 = sigma * sigma;
-  const double sd_v0 = sigma / sqrt(2. * gamma);
+  const double sd_v0 = sigma / std::sqrt(2.0 * gamma);
   size_t iz = 0;
 
   // Initialize first observation (R::rnorm(mu, sd) is mu + sd * norm_rand())
@@ -143,70 +177,130 @@ std::string sim_one_track(int i, const SimTrack& tr, const double* z, const SimE
   O.velx[s0] = 0.0 + sd_v0 * z[iz++];
   O.vely[s0] = 0.0 + sd_v0 * z[iz++];
 
+  // Reusable scratch buffers for dynamic covariates (zero allocations inside time loop).
+  const size_t n_dyn = E.dyn_covs.size();
+  std::vector<int> dyn_lay;
+  std::vector<double> dyn_w, dyn_out;
+  if (n_dyn > 0) {
+    dyn_lay.reserve(2 * n_dyn);
+    dyn_w.reserve(2 * n_dyn);
+    dyn_out.resize(4 * n_dyn);
+  }
+  const int zero_lay = 0;
+
+  // Cached per-dt transition quantities (recomputed only when dt_step changes).
+  double prev_dt = -1.0;
+  double c_drift = 0.0, sd_od = 0.0;
+  double exp_gdt = 0.0, term1 = 0.0, cB = 0.0, cV = 0.0;
+  BivFactor F_ud{0.0, 0.0, 0.0, 0.0};
+
   for (int t = 1; t <= tr.nsteps; t++) {
     const size_t idx = s0 + t;
     const double dt_step = tr.dt[t - 1];
+    const double x_prev = O.mux[idx - 1];
+    const double y_prev = O.muy[idx - 1];
+    const double t_prev = O.time[idx - 1];
 
     O.id[idx] = i + 1;
-    O.time[idx] = O.time[idx - 1] + dt_step;
+    O.time[idx] = t_prev + dt_step;
     O.dt[idx] = dt_step;
 
-    // Calculate gradients using previous position AND previous time
-    arma::mat grad = extract_raster_values(O.mux[idx - 1], O.muy[idx - 1], O.time[idx - 1],
-                                           E.cov_spline, *E.all_z_values, *E.n_zvals_cov,
-                                           *E.cov_offset, E.n_covs);
-    // Calculate force vector
+    // Force vector h = sum_c beta_c grad S_c - lambda grad B
     double h0 = 0.0, h1 = 0.0;
-    for (int c = 0; c < E.n_covs; c++) {
-      h0 += E.beta[c] * grad(0, c);
-      h1 += E.beta[c] * grad(1, c);
+    if (E.has_static) {
+      double gs[2];
+      E.static_spline->eval_jet(&zero_lay, 1, x_prev, y_prev, 1, 1, gs);
+      h0 = gs[0];
+      h1 = gs[1];
+    }
+    if (n_dyn > 0) {
+      dyn_lay.clear();
+      dyn_w.clear();
+      for (size_t d = 0; d < n_dyn; d++) {
+        const DynCovInfo& dc = E.dyn_covs[d];
+        const double* zv = E.dyn_z_values.data() + dc.z_offset;
+        const int nz = dc.n_zvals;
+        if (t_prev <= zv[0]) {
+          dyn_lay.push_back(dc.dyn_offset);
+          dyn_w.push_back(dc.beta);
+        } else if (t_prev >= zv[nz - 1]) {
+          dyn_lay.push_back(dc.dyn_offset + nz - 1);
+          dyn_w.push_back(dc.beta);
+        } else {
+          int lo = 0, hi = nz - 1;
+          while (hi - lo > 1) {
+            int mid = lo + (hi - lo) / 2;
+            if (zv[mid] <= t_prev) lo = mid; else hi = mid;
+          }
+          const double w = (t_prev - zv[lo]) / (zv[lo + 1] - zv[lo]);
+          dyn_lay.push_back(dc.dyn_offset + lo);
+          dyn_w.push_back(dc.beta * (1.0 - w));
+          dyn_lay.push_back(dc.dyn_offset + lo + 1);
+          dyn_w.push_back(dc.beta * w);
+        }
+      }
+      const int nl = (int) dyn_lay.size();
+      E.dyn_spline->eval_jet(dyn_lay.data(), nl, x_prev, y_prev, 1, 1, dyn_out.data());
+      for (int l = 0; l < nl; l++) {
+        h0 += dyn_w[l] * dyn_out[2 * l];
+        h1 += dyn_w[l] * dyn_out[2 * l + 1];
+      }
     }
 
     // --- BARRIER PENALTY FORCE ---
     const double lambda_t = tr.npen > 1 ? tr.pen[t - 1] : tr.pen[0];
-    apply_barrier_penalty(O.mux[idx - 1], O.muy[idx - 1], E.barrier_spline, lambda_t, h0, h1);
+    if (lambda_t > 0.0 && E.barrier_spline) {
+      double gb[2];
+      langevin_raster::barrier_potential_jet(*E.barrier_spline, x_prev, y_prev, 1, gb);
+      h0 -= lambda_t * gb[0];
+      h1 -= lambda_t * gb[1];
+    }
 
     if (E.model == 0) {  // overdamped Langevin
-      const double m0 = O.mux[idx - 1] + s2 * dt_step / 2.0 * h0;
-      const double m1 = O.muy[idx - 1] + s2 * dt_step / 2.0 * h1;
-      const double sd = sigma * sqrt(dt_step);
-      const double nx = m0 + sd * z[iz++];
-      const double ny = m1 + sd * z[iz++];
+      if (dt_step != prev_dt) {
+        c_drift = 0.5 * s2 * dt_step;
+        sd_od = sigma * std::sqrt(dt_step);
+        prev_dt = dt_step;
+      }
+      const double nx = x_prev + c_drift * h0 + sd_od * z[iz++];
+      const double ny = y_prev + c_drift * h1 + sd_od * z[iz++];
       if (out_of_bounds(nx, ny, E)) return bounds_message(nx, ny, i + 1, O.time[idx], E);
       O.mux[idx] = nx;
       O.muy[idx] = ny;
 
     } else {  // underdamped Langevin
-      const double exp_gdt = exp(-gamma * dt_step);
-      const double exp_2gdt = exp(-2 * gamma * dt_step);
+      if (dt_step != prev_dt) {
+        const double gdt = gamma * dt_step;
+        const double em1_gdt = std::expm1(-gdt);
+        exp_gdt = 1.0 + em1_gdt;
+        const double em1_2gdt = em1_gdt * (2.0 + em1_gdt);
+        term1 = -em1_gdt / gamma;
+        cB = (s2 / gamma) * (dt_step - term1);
+        cV = s2 * term1;
+        const double var_x = (s2 / (gamma * gamma)) * (2.0 * gdt + 4.0 * em1_gdt - em1_2gdt);
+        const double var_v = -s2 * em1_2gdt;
+        const double cov_xv = (s2 / gamma) * (em1_gdt * em1_gdt);
+        F_ud = factor_2x2(var_x, cov_xv, var_v);
+        prev_dt = dt_step;
+      }
+      const double vx_prev = O.velx[idx - 1];
+      const double vy_prev = O.vely[idx - 1];
+      const double m0 = x_prev + vx_prev * term1 + h0 * cB;
+      const double m1 = vx_prev * exp_gdt + h0 * cV;
+      const double m2 = y_prev + vy_prev * term1 + h1 * cB;
+      const double m3 = vy_prev * exp_gdt + h1 * cV;
 
-      arma::vec mean(4);
-      mean(0) = O.mux[idx - 1] + O.velx[idx - 1] / gamma * (1 - exp_gdt) +
-        s2 * h0 / gamma * (dt_step - (1 - exp_gdt) / gamma);
-      mean(1) = O.velx[idx - 1] * exp_gdt + s2 * h0 / gamma * (1 - exp_gdt);
-      mean(2) = O.muy[idx - 1] + O.vely[idx - 1] / gamma * (1 - exp_gdt) +
-        s2 * h1 / gamma * (dt_step - (1 - exp_gdt) / gamma);
-      mean(3) = O.vely[idx - 1] * exp_gdt + s2 * h1 / gamma * (1 - exp_gdt);
+      const double z0 = z[iz++], z1 = z[iz++], z2 = z[iz++], z3 = z[iz++];
+      const double nx  = m0 + F_ud.a00 * z0 + F_ud.a01 * z1;
+      const double nvx = m1 + F_ud.a10 * z0 + F_ud.a11 * z1;
+      const double ny  = m2 + F_ud.a00 * z2 + F_ud.a01 * z3;
+      const double nvy = m3 + F_ud.a10 * z2 + F_ud.a11 * z3;
 
-      const double var_x = s2 / (gamma * gamma) * (2 * gamma * dt_step - 3 + 4 * exp_gdt - exp_2gdt);
-      const double var_v = s2 * (1 - exp_2gdt);
-      const double cov_xv = s2 / gamma * (1 - 2 * exp_gdt + exp_2gdt);
-
-      arma::mat Sigma(4, 4, arma::fill::zeros);
-      Sigma(0,0) = Sigma(2,2) = var_x;
-      Sigma(1,1) = Sigma(3,3) = var_v;
-      Sigma(0,1) = Sigma(1,0) = cov_xv;
-      Sigma(2,3) = Sigma(3,2) = cov_xv;
-
-      arma::vec zz(4);
-      for (int k = 0; k < 4; k++) zz(k) = z[iz++];
-      arma::vec new_state = rmvnorm_z(mean, Sigma, zz);
-
-      if (out_of_bounds(new_state(0), new_state(2), E)) return bounds_message(new_state(0), new_state(2), i + 1, O.time[idx], E);
-      O.mux[idx] = new_state(0);
-      O.velx[idx] = new_state(1);
-      O.muy[idx] = new_state(2);
-      O.vely[idx] = new_state(3);
+      if (out_of_bounds(nx, ny, E)) return bounds_message(nx, ny, i + 1, O.time[idx], E);
+      O.mux[idx] = nx;
+      O.velx[idx] = nvx;
+      O.muy[idx] = ny;
+      O.vely[idx] = nvy;
     }
   }
   return std::string();
@@ -251,24 +345,107 @@ void sim_all_tracks(const std::vector<SimTrack>& tracks, const SimEnv& E, int nc
 }
 
 // Common set-up of simulate_langevin_cpp / simulate_langevin_tracks_cpp (serial; R API allowed).
+// Pre-combines all static covariates into a single weighted spline layer before prefiltering,
+// reducing both startup prefiltering and per-step spline evaluations from n_covs to 1.
 void sim_setup(SimEnv& E, int model, double gamma, double sigma, const NumericVector& beta, const List& raster_data,
                const NumericMatrix& barrier_dist, bool any_barrier, int spline_degree, double barrier_onset) {
   NumericVector raster_extent = raster_data["raster_extent"];
+  NumericVector raster_resolution = raster_data["raster_resolution"];
+  NumericVector raster_vals = raster_data["raster_vals"];
+  NumericVector all_z_values = raster_data["all_z_values"];
+  IntegerVector n_zvals_cov = raster_data["n_zvals_cov"];
+  IntegerVector cov_offset = raster_data["cov_offset"];
+  const int n_covs = raster_data["n_covs"];
+
   E.model = model;
   E.gamma = gamma;
   E.sigma = sigma;
-  E.beta.assign(beta.begin(), beta.end());
   E.xmin = raster_extent[0]; E.xmax = raster_extent[1];
   E.ymin = raster_extent[2]; E.ymax = raster_extent[3];
-  E.n_covs = raster_data["n_covs"];
-  if ((int) E.beta.size() < E.n_covs) stop("beta must have one value per covariate.");
-  NumericVector raster_vals = raster_data["raster_vals"];
-  NumericVector raster_resolution = raster_data["raster_resolution"];
-  arma::mat barrier_dist_arma = Rcpp::as<arma::mat>(barrier_dist);
-  // Spline surfaces (same representation and degree as the TMB likelihood)
+  if (beta.size() < n_covs) stop("beta must have one value per covariate.");
   if (spline_degree != 1 && spline_degree != 3 && spline_degree != 5) stop("spline_degree must be 1, 3 or 5.");
-  E.cov_spline = build_cov_spline(raster_vals, raster_resolution, raster_extent, spline_degree);
-  if (any_barrier) E.barrier_spline = build_barrier_spline(barrier_dist_arma, raster_resolution, raster_extent, spline_degree, barrier_onset);
+
+  const double resx = raster_resolution[0], resy = raster_resolution[1];
+  const int ncol = static_cast<int>(std::round((E.xmax - E.xmin) / resx));
+  const int nrow = static_cast<int>(std::round((E.ymax - E.ymin) / resy));
+  const size_t lsz = (size_t) nrow * ncol;
+  const double* rv_ptr = REAL(raster_vals);
+
+  // Partition covariates into static (pre-combined into 1 layer) vs dynamic.
+  E.has_static = false;
+  std::vector<double> static_comb;
+  int dyn_layers_total = 0;
+  for (int c = 0; c < n_covs; c++) {
+    if (n_zvals_cov[c] <= 1) {
+      const double bc = beta[c];
+      if (!E.has_static) {
+        static_comb.assign(lsz, 0.0);
+        E.has_static = true;
+      }
+      if (bc != 0.0) {
+        const double* src = rv_ptr + (size_t) cov_offset[c] * lsz;
+        for (size_t k = 0; k < lsz; k++) static_comb[k] += bc * src[k];
+      }
+    } else {
+      dyn_layers_total += n_zvals_cov[c];
+    }
+  }
+
+  if (E.has_static) {
+    auto tab = std::make_shared<langevin_raster::SplineTable>();
+    tab->degree = spline_degree;
+    tab->resx = resx; tab->resy = resy;
+    tab->xmin = E.xmin; tab->ymax = E.ymax;
+    tab->ncol = ncol; tab->nrow = nrow;
+    tab->nlayer = 1;
+    tab->clamp = false;
+    tab->onset = 0.0;
+    tab->init_scales();
+    tab->coef.swap(static_comb);
+    tab->prefilter();
+    E.static_spline = tab;
+  }
+
+  if (dyn_layers_total > 0) {
+    auto dtab = std::make_shared<langevin_raster::SplineTable>();
+    dtab->degree = spline_degree;
+    dtab->resx = resx; dtab->resy = resy;
+    dtab->xmin = E.xmin; dtab->ymax = E.ymax;
+    dtab->ncol = ncol; dtab->nrow = nrow;
+    dtab->nlayer = dyn_layers_total;
+    dtab->clamp = false;
+    dtab->onset = 0.0;
+    dtab->init_scales();
+    dtab->coef.resize((size_t) dyn_layers_total * lsz);
+
+    E.dyn_covs.clear();
+    E.dyn_z_values.clear();
+    int cur_layer = 0;
+    for (int c = 0; c < n_covs; c++) {
+      const int nz = n_zvals_cov[c];
+      if (nz <= 1) continue;
+      const int off = cov_offset[c];
+      DynCovInfo info;
+      info.beta = beta[c];
+      info.dyn_offset = cur_layer;
+      info.z_offset = (int) E.dyn_z_values.size();
+      info.n_zvals = nz;
+      E.dyn_covs.push_back(info);
+      for (int k = 0; k < nz; k++) E.dyn_z_values.push_back(all_z_values[off + k]);
+      const double* src = rv_ptr + (size_t) off * lsz;
+      std::memcpy(dtab->coef.data() + (size_t) cur_layer * lsz, src, (size_t) nz * lsz * sizeof(double));
+      cur_layer += nz;
+    }
+    dtab->prefilter();
+    E.dyn_spline = dtab;
+  }
+
+  if (any_barrier) {
+    arma::mat barrier_dist_arma(const_cast<double*>(REAL(barrier_dist)),
+                                barrier_dist.nrow(), barrier_dist.ncol(), false);
+    E.barrier_spline = build_barrier_spline(barrier_dist_arma, raster_resolution, raster_extent,
+                                            spline_degree, barrier_onset);
+  }
 }
 
 DataFrame sim_output(int model, SimOut& O) {
@@ -321,10 +498,6 @@ DataFrame simulate_langevin_cpp(int model,
       throw Rcpp::exception(bounds_message(initialPosition(i,0), initialPosition(i,1), i + 1, 0.0, E).c_str());
 
   sim_setup(E, model, gamma, sigma, beta, raster_data, barrier_dist, any_barrier, spline_degree, barrier_onset);
-  NumericVector all_z_values = raster_data["all_z_values"];
-  IntegerVector n_zvals_cov = raster_data["n_zvals_cov"];
-  IntegerVector cov_offset = raster_data["cov_offset"];
-  E.all_z_values = &all_z_values; E.n_zvals_cov = &n_zvals_cov; E.cov_offset = &cov_offset;
 
   const int n_points = obsPerAnimal + 1;
   std::vector<SimTrack> tracks(nbAnimals);
@@ -376,10 +549,6 @@ DataFrame simulate_langevin_tracks_cpp(int model,
       throw Rcpp::exception(bounds_message(initialPosition(i,0), initialPosition(i,1), i + 1, 0.0, E).c_str());
 
   sim_setup(E, model, gamma, sigma, beta, raster_data, barrier_dist, any_barrier, spline_degree, barrier_onset);
-  NumericVector all_z_values = raster_data["all_z_values"];
-  IntegerVector n_zvals_cov = raster_data["n_zvals_cov"];
-  IntegerVector cov_offset = raster_data["cov_offset"];
-  E.all_z_values = &all_z_values; E.n_zvals_cov = &n_zvals_cov; E.cov_offset = &cov_offset;
 
   std::vector<SimTrack> tracks(n);
   size_t start = 0;
@@ -454,13 +623,10 @@ List measurementError_rcpp(DataFrame data,
     for(int i = 0; i < n; i++) {
       M_rand[i] = orig_smaj[i];
       m_rand[i] = orig_smin[i];
-      if (!NumericVector::is_na(orig_eor[i])) {
-        c_rand[i] = orig_eor[i];
-      } else {
-        c_rand[i] = NA_REAL;
-      }
+      c_rand[i] = NumericVector::is_na(orig_eor[i]) ? NA_REAL : orig_eor[i];
     }
   } else {
+    const double deg2rad = M_PI / 180.0;
     for(int i = 0; i < n; i++) {
       M_rand[i] = std::abs(R::rnorm(0.0, smaj_sd));
       m_rand[i] = std::abs(R::rnorm(0.0, smin_sd));
@@ -469,11 +635,9 @@ List measurementError_rcpp(DataFrame data,
         M_rand[i] = m_rand[i];
         m_rand[i] = tmp;
       }
-      c_rand[i] = R::runif(eor[0], eor[1]) * M_PI / 180.0;
+      c_rand[i] = R::runif(eor[0], eor[1]) * deg2rad;
     }
   }
-
-  double z = std::sqrt(2.0);
 
   if (ell_power && (ref_maj <= 0.0 || ref_min <= 0.0)) {
     double lM = 0.0, lm = 0.0;
@@ -488,9 +652,12 @@ List measurementError_rcpp(DataFrame data,
     }
   }
 
-  // Apply measurement error
+  const bool single_df = (df.size() == 1);
+  const bool single_dist = (obs_dist.size() == 1);
+
+  // Apply measurement error (stack-only closed-form 2x2 Cholesky, single sin/cos per row)
   for(int i = 0; i < n; i++) {
-    if (NumericVector::is_na(M_rand[i])) continue; // Skip if no KF error for this row
+    if (NumericVector::is_na(M_rand[i])) continue;
 
     double Ma = M_rand[i];
     double ma = m_rand[i] * psi;
@@ -498,27 +665,26 @@ List measurementError_rcpp(DataFrame data,
       Ma = psi_maj * ref_maj * std::pow(M_rand[i] / ref_maj, b_maj);
       ma = psi * ref_min * std::pow(m_rand[i] / ref_min, b_min);
     }
-    double s2c = std::sin(c_rand[i]) * std::sin(c_rand[i]);
-    double c2c = std::cos(c_rand[i]) * std::cos(c_rand[i]);
-    double M2 = (Ma / z) * (Ma / z);
-    double m2 = (ma / z) * (ma / z);
+    const double sc_sin = std::sin(c_rand[i]);
+    const double sc_cos = std::cos(c_rand[i]);
+    const double s2c = sc_sin * sc_sin;
+    const double c2c = sc_cos * sc_cos;
+    const double M2 = 0.5 * Ma * Ma;
+    const double m2 = 0.5 * ma * ma;
 
-    arma::mat cov_obs(2, 2, arma::fill::zeros);
-    cov_obs(0,0) = M2 * s2c + m2 * c2c;
-    cov_obs(1,1) = M2 * c2c + m2 * s2c;
-    cov_obs(0,1) = (0.5 * (Ma * Ma - ma * ma)) * std::cos(c_rand[i]) * std::sin(c_rand[i]);
-    cov_obs(1,0) = cov_obs(0,1);
+    const double s00 = M2 * s2c + m2 * c2c;
+    const double s11 = M2 * c2c + m2 * s2c;
+    const double s01 = (M2 - m2) * sc_cos * sc_sin;
 
-    double df_i = df.size() == 1 ? df[0] : df[i];
-    arma::vec mean = {mux[i], muy[i]};
-    arma::vec new_pos;
-    int dist_i = obs_dist.size() == 1 ? obs_dist[0] : obs_dist[i];
-    if(dist_i == 1) new_pos = rmvt(mean, cov_obs, df_i);
-    else if(dist_i == 2) new_pos = rmvhyp(mean, cov_obs, df_i);
-    else new_pos = rmvnorm(mean, cov_obs);
+    const double df_i = single_df ? df[0] : df[i];
+    const int dist_i = single_dist ? obs_dist[0] : obs_dist[i];
+    double ox, oy;
+    if(dist_i == 1) draw_biv_t(mux[i], muy[i], s00, s01, s11, df_i, ox, oy);
+    else if(dist_i == 2) draw_biv_hyp(mux[i], muy[i], s00, s01, s11, df_i, ox, oy);
+    else draw_biv_norm(mux[i], muy[i], s00, s01, s11, ox, oy);
 
-    new_mux[i] = new_pos(0);
-    new_muy[i] = new_pos(1);
+    new_mux[i] = ox;
+    new_muy[i] = oy;
   }
 
   if (knownError) {
@@ -568,28 +734,30 @@ List measurementError_LS_rcpp(DataFrame data,
     }
   }
 
+  const bool single_tx = (tau_x.size() == 1);
+  const bool single_ty = (tau_y.size() == 1);
+  const bool single_df = (df.size() == 1);
+  const bool single_dist = (obs_dist.size() == 1);
+
   for(int i = 0; i < n; i++) {
-    if (NumericVector::is_na(x_err_vec[i])) continue; // Skip if no LS error for this row
+    if (NumericVector::is_na(x_err_vec[i])) continue;
 
-    double s = (tau_x.size() == 1 ? tau_x[0] : tau_x[i]) * x_err_vec[i];
-    double q = (tau_y.size() == 1 ? tau_y[0] : tau_y[i]) * y_err_vec[i];
-    double df_i = df.size() == 1 ? df[0] : df[i];
+    const double s = (single_tx ? tau_x[0] : tau_x[i]) * x_err_vec[i];
+    const double q = (single_ty ? tau_y[0] : tau_y[i]) * y_err_vec[i];
+    const double df_i = single_df ? df[0] : df[i];
+    const int dist_i = single_dist ? obs_dist[0] : obs_dist[i];
 
-    arma::mat cov_obs(2, 2, arma::fill::zeros);
-    cov_obs(0,0) = s * s;
-    cov_obs(1,1) = q * q;
-    cov_obs(0,1) = s * q * rho_o;
-    cov_obs(1,0) = cov_obs(0,1);
+    const double s00 = s * s;
+    const double s11 = q * q;
+    const double s01 = s * q * rho_o;
 
-    arma::vec mean = {mux[i], muy[i]};
-    arma::vec new_pos;
-    int dist_i = obs_dist.size() == 1 ? obs_dist[0] : obs_dist[i];
-    if(dist_i == 1) new_pos = rmvt(mean, cov_obs, df_i);
-    else if(dist_i == 2) new_pos = rmvhyp(mean, cov_obs, df_i);
-    else new_pos = rmvnorm(mean, cov_obs);
+    double ox, oy;
+    if(dist_i == 1) draw_biv_t(mux[i], muy[i], s00, s01, s11, df_i, ox, oy);
+    else if(dist_i == 2) draw_biv_hyp(mux[i], muy[i], s00, s01, s11, df_i, ox, oy);
+    else draw_biv_norm(mux[i], muy[i], s00, s01, s11, ox, oy);
 
-    obs_x[i] = new_pos(0);
-    obs_y[i] = new_pos(1);
+    obs_x[i] = ox;
+    obs_y[i] = oy;
   }
 
   if (knownError) {
@@ -607,8 +775,10 @@ NumericVector extract_sdf_rcpp(NumericMatrix pts,
                                NumericVector raster_resolution) {
   int n = pts.nrow();
   NumericVector out(n);
-  arma::mat grid = Rcpp::as<arma::mat>(barrier_dist);
-  for(int i=0; i<n; i++) {
+  // Zero-copy Armadillo view over R's column-major NumericMatrix
+  const arma::mat grid(const_cast<double*>(REAL(barrier_dist)),
+                       barrier_dist.nrow(), barrier_dist.ncol(), false);
+  for(int i = 0; i < n; i++) {
     out[i] = get_bilinear_val(pts(i,0), pts(i,1), grid, raster_extent, raster_resolution);
   }
   return out;

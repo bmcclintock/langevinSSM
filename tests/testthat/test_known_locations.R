@@ -89,7 +89,8 @@ test_that("duplicated times: an observation with error shares the fixed state of
   dup <- d[12, ]; dup$x <- dup$x + 1; dup$x.err <- dup$y.err <- 2     # same time, with error
   d <- rbind(d, dup); d <- d[order(d$date), ]
   fd <- suppressWarnings(formatData(d, time.unit = "hours"))
-  expect_warning(fit <- suppressMessages(fitLangevin(fd, spatialCovs = s$covs, par = list(beta = 0, sigma = 5, gamma = 0.5))),
+  expect_warning(fit <- suppressMessages(fitLangevin(fd, spatialCovs = s$covs, par = list(beta = 0, sigma = 5, gamma = 0.5),
+                                                     calcSE = FALSE)),
                  "1 observation\\(s\\) with measurement error at the same time")
   kk <- which(is.na(fd$x.err) & !is.na(fd$x)); j <- which(fd$date == fd$date[kk] & !is.na(fd$x.err))
   mu <- fit$estimates$random$mu$est

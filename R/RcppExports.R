@@ -25,11 +25,11 @@ extract_sdf_rcpp <- function(pts, barrier_dist, raster_extent, raster_resolution
     .Call(`_langevinSSM_extract_sdf_rcpp`, pts, barrier_dist, raster_extent, raster_resolution)
 }
 
-simulate_regionprob_cpp <- function(nSims, n_cells, n_layers, n_covs, beta_draws, cov_mats_list, mask_mat, show_progress) {
-    .Call(`_langevinSSM_simulate_regionprob_cpp`, nSims, n_cells, n_layers, n_covs, beta_draws, cov_mats_list, mask_mat, show_progress)
+simulate_regionprob_cpp <- function(nSims, n_cells, n_layers, n_covs, beta_draws, cov_mats_list, mask_mat, show_progress, ncores = 1L, m_inner = 1L) {
+    .Call(`_langevinSSM_simulate_regionprob_cpp`, nSims, n_cells, n_layers, n_covs, beta_draws, cov_mats_list, mask_mat, show_progress, ncores, m_inner)
 }
 
-simulate_ud_cpp <- function(nSims, n_cells, n_ud_layers, n_covs, beta_draws, cov_mats_list, show_progress) {
-    .Call(`_langevinSSM_simulate_ud_cpp`, nSims, n_cells, n_ud_layers, n_covs, beta_draws, cov_mats_list, show_progress)
+simulate_ud_cpp <- function(nSims, n_cells, n_ud_layers, n_covs, beta_draws, cov_mats_list, show_progress, ncores = 1L, m_inner = 1L) {
+    .Call(`_langevinSSM_simulate_ud_cpp`, nSims, n_cells, n_ud_layers, n_covs, beta_draws, cov_mats_list, show_progress, ncores, m_inner)
 }
 

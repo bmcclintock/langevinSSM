@@ -523,6 +523,11 @@ fitLangevin <- function(data, model = c("underdamped","overdamped"), obs_dist = 
   }, silent = TRUE)
 
   if (inherits(obj2, "try-error")) stop("TMB::MakeADFun failed to construct the objective function. Check parameter initial values or data constraints.\nError details: ", attr(obj2, "condition")$message)
+  # free the TMB objective also when the fit stops with an error below (optimizer failure, sdreport, ...): its
+  # memory is held in C++ and is invisible to R's garbage collector, so in a loop of fits (simulations, retries)
+  # objectives left behind by failed fits otherwise accumulate until R runs out of memory.
+  obj2_freed <- FALSE
+  on.exit(if (!obj2_freed) try(TMB::FreeADFun(obj2), silent = TRUE), add = TRUE)
 
   message("   Fitting ",model," Langevin model...")
 
@@ -691,7 +696,7 @@ fitLangevin <- function(data, model = c("underdamped","overdamped"), obs_dist = 
   # free the TMB objective now: its memory is held in C++ (invisible to R's garbage collector), so with several
   # fits in one session (pilot, main fit, refits in fixFolds) a 20k-step model otherwise runs out of memory.
   # Downstream functions rebuild the objective from fit$tmb_setup when they need it.
-  try(TMB::FreeADFun(obj2), silent = TRUE); rm(obj2); invisible(gc(verbose = FALSE))
+  try(TMB::FreeADFun(obj2), silent = TRUE); obj2_freed <- TRUE; rm(obj2); invisible(gc(verbose = FALSE))
   if (isTRUE(check)) {
     message("   Checking the fit (see ?checkFit)...")
     fit$check <- checkFit(fit, data, orig_spatialCovs, ncores = ncores, verbose = FALSE)

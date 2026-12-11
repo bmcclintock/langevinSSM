@@ -470,6 +470,7 @@ simLangevin.fitLangevin <- function(model,
     stop("Failed to reconstruct TMB objective function. Error: ", attr(obj2, "condition")$message)
   }
 
+  on.exit(try(TMB::FreeADFun(obj2), silent = TRUE), add = TRUE)   # C++ memory, invisible to R's gc()
   obj2$fn(fit$par)
 
   if ((jointPrecision | conditional) && !requireNamespace("Matrix", quietly = TRUE)) stop("The 'Matrix' package is required for Monte Carlo simulation. Please install it.")

@@ -299,6 +299,7 @@ hierLangevin <- function(fit_list, mpl = FALSE, id_col_name = "id", silent = TRU
 
   obj <- TMB::MakeADFun(c(model = "hierLangevin", data_list), par_list,
                         random = "u", DLL = "langevinSSM_TMBExports", silent = silent)
+  on.exit(try(TMB::FreeADFun(obj), silent = TRUE), add = TRUE)   # C++ memory, invisible to R's gc()
 
   opt <- stats::nlminb(obj$par, obj$fn, obj$gr, control = control)
 

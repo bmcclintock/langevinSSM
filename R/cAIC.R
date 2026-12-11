@@ -109,6 +109,7 @@ cAIC <- function(fit, data, spatialCovs, nSims = 200, ncores = getOption("langev
     stop("Failed to construct the joint objective function: ", attr(obj_joint, "condition")$message)
   }
 
+  on.exit(try(TMB::FreeADFun(obj_joint), silent = TRUE), add = TRUE)   # C++ memory, invisible to R's gc()
   obj_joint$fn(obj_joint$par)
   NLL_joint_states <- as.numeric(obj_joint$env$f(obj_joint$env$last.par))
 
@@ -132,6 +133,7 @@ cAIC <- function(fit, data, spatialCovs, nSims = 200, ncores = getOption("langev
     stop("Failed to construct the prior objective function: ", attr(obj_prior, "condition")$message)
   }
 
+  on.exit(try(TMB::FreeADFun(obj_prior), silent = TRUE), add = TRUE)
   obj_prior$fn(obj_prior$par)
   NLL_prior_states <- as.numeric(obj_prior$env$f(obj_prior$env$last.par))
 

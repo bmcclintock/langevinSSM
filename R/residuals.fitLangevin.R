@@ -312,6 +312,7 @@ residuals.fitLangevin <- function(object, data, spatialCovs, method = NULL, trac
       )
     }, silent = TRUE)
     if (inherits(obj_w, "try-error")) return(out)
+    on.exit(try(TMB::FreeADFun(obj_w), silent = TRUE), add = TRUE)   # one objective per window: free it when done
 
     obj_w$fn(par_to_pass)
 

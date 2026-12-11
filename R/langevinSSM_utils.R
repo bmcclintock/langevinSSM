@@ -1053,6 +1053,8 @@ boundsWarning <- function(fit, as_warning = TRUE) {
     return(list(has_Q = FALSE))
   }
 
+  if (!requireNamespace("Matrix", quietly = TRUE)) stop("Package 'Matrix' is required by the langevinSSM:::.sample_joint_precision_re function. Please install it.")
+
   message("     Drawing from joint precision matrix for individual-level uncertainties...")
   Q <- fit$covariance$random$jointPrecision
   L <- Matrix::Cholesky(Q, super = TRUE)

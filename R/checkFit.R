@@ -125,6 +125,7 @@
 #' @seealso \code{\link{dropFixes}}, \code{\link{smoothCovs}}, \code{\link{trimTracks}}, \code{\link{fitLangevin}},
 #'   \code{\link{chooseLambda}}, \code{\link{checkRounding}}
 #' @importFrom utils head
+#' @importFrom methods as
 #' @export
 checkFit <- function(fit, data, spatialCovs, jumps = TRUE, ncores = fit$conditions$ncores,
                      eigTol = if (is.numeric(fit$conditions$foldGuard)) fit$conditions$foldGuard else 1e-3,
@@ -422,8 +423,14 @@ print.checkLangevin <- function(x, ...) {
     e <- eigen(B, symmetric = TRUE)
     return(list(value = e$values[length(pos)], vector = e$vectors[, length(pos)]))
   }
-  L <- try(Matrix::Cholesky(Matrix::forceSymmetric(H[pos, pos]), perm = TRUE), silent = TRUE)
-  if (inherits(L, "try-error")) return(list(value = -Inf, vector = rep(1, length(pos))))
+  # factor of the block's pattern, refactorized in place with the block by TMB (as in its inner Newton), which fails
+  # cleanly when the block is not positive definite. Matrix::Cholesky() of such a block signals the error without
+  # freeing the CHOLMOD factor it has just computed (C memory, invisible to gc(), leaked at every such block).
+  Hb <- methods::as(Matrix::forceSymmetric(H[pos, pos]), "CsparseMatrix")
+  hp <- Hb; hp@x[] <- 0; Matrix::diag(hp) <- 1                       # positive definite, same pattern
+  L <- Matrix::Cholesky(hp, perm = TRUE, super = TRUE, LDL = FALSE)
+  ok <- tryCatch(isTRUE(as.logical(utils::getFromNamespace("updateCholesky", "TMB")(L, Hb))), error = function(e) FALSE)
+  if (!ok) return(list(value = -Inf, vector = rep(1, length(pos))))
   v <- stats::rnorm(length(pos))
   for (i in 1:50) { v <- as.numeric(Matrix::solve(L, v, system = "A")); v <- v / sqrt(sum(v^2)) }
   list(value = as.numeric(crossprod(v, B %*% v)), vector = v)

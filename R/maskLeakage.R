@@ -101,6 +101,7 @@ maskLeakage <- function(x, maskRast, level = 0.999, tolerance = 0, coord = NULL,
       S[, 1] <- se_df[[coord[1]]]^2; S[, 2] <- se_df[[coord[2]]]^2; S[, 3] <- 0
       # attempt to extract exact covariances using sparse Cholesky factorization
       if (!is.null(x$covariance$random$jointPrecision)) {
+        if (!requireNamespace("Matrix", quietly = TRUE)) stop("Package 'Matrix' is required by maskLeakage. Please install it.")
         message("   Extracting exact X-Y covariances from sparse precision matrix...")
         Q <- x$covariance$random$jointPrecision
         L <- tryCatch(Matrix::Cholesky(Q, super = TRUE), error = function(e) {

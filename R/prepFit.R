@@ -270,12 +270,17 @@ dropFixes <- function(data, x = integer(0), minObs = 2, keepGPS = TRUE, segments
   if (!requireNamespace("Matrix", quietly = TRUE)) stop("Package 'Matrix' is required for foldGuard = TRUE.")
   ee <- obj$env
   best <- new.env(); best$f <- Inf; best$x <- obj$par; best$blocked <- 0L; best$armed <- FALSE; best$rejected <- NULL
+  # One Cholesky factor of the inner Hessian's pattern, analysed once and refactorized in place (as TMB's own inner
+  # Newton does) at every point: H - eigTol * I is positive definite iff the factorization succeeds. Not
+  # Matrix::Cholesky(H - eigTol * I): when that fails (every rejected point) Matrix (<= 1.7-x) signals the error
+  # before freeing the CHOLMOD factor it has just computed, so each rejected point leaked a whole factor (C memory,
+  # invisible to gc(); hundreds of MB per fit in loops of fits with fixFolds / foldGuard).
+  chol_L <- NULL
   pd_ok <- function() {
     if (!length(ee$random)) return(TRUE)
     H <- try(ee$spHess(ee$last.par, random = TRUE), silent = TRUE)
     if (inherits(H, "try-error")) return(FALSE)
-    !inherits(try(suppressWarnings(Matrix::Cholesky(Matrix::forceSymmetric(H) - Matrix::Diagonal(nrow(H), eigTol),
-                                                    LDL = FALSE, super = TRUE)), silent = TRUE), "try-error")
+    .pd_margin(H, eigTol, chol_L, function(L) chol_L <<- L)
   }
   # the guard is armed at the first point that passes it: with poor start values the path problem can be
   # indefinite everywhere at first, and rejecting every point would leave nothing to start from
@@ -330,6 +335,25 @@ dropFixes <- function(data, x = integer(0), minObs = 2, keepGPS = TRUE, segments
   par <- best$x; names(par) <- names(obj$par)
   list(par = par, objective = best$f, convergence = r$convergence, message = r$message, iterations = it,
        evaluations = ev, restarts = restarts, guard_blocks = best$blocked)
+}
+
+# Is H - eigTol * I positive definite? One Cholesky factor of the pattern of H (built from a positive definite
+# matrix with that pattern) is analysed once and then refactorized in place with H by TMB's updateCholesky, which
+# returns FALSE instead of erroring when the matrix is not positive definite and allocates nothing new.
+# Matrix::Cholesky(H - eigTol * I) cannot be used here: on failure (every rejected point of the fold guard) Matrix
+# (<= 1.7-x) signals the error before freeing the CHOLMOD factor it has just computed, so each call leaked a whole
+# factor -- C memory, invisible to gc(), hundreds of MB per fit in loops of fits with foldGuard / fixFolds.
+.pd_margin <- function(H, eigTol, L = NULL, keep = function(L) NULL) {
+  H <- methods::as(methods::as(H, "symmetricMatrix"), "CsparseMatrix")
+  if (is.null(L) || !identical(dim(L), dim(H)) || !isTRUE(attr(L, "lssm_nnz") == length(H@x))) {
+    hp <- H; hp@x[] <- 0; Matrix::diag(hp) <- 1      # positive definite, same pattern (as TMB's newton())
+    L <- Matrix::Cholesky(hp, super = TRUE, LDL = FALSE)
+    attr(L, "lssm_nnz") <- length(H@x)
+    keep(L)
+  }
+  upd <- utils::getFromNamespace("updateCholesky", "TMB")
+  ok <- tryCatch(upd(L, H, t = -eigTol), error = function(e) FALSE)
+  isTRUE(as.logical(ok))
 }
 
 # nlminb with the fold guard (iter.max is the total over restarts)

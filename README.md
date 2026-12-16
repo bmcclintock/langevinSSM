@@ -1,7 +1,7 @@
 
 <!-- README.md is generated from README.Rmd. Please edit that file -->
 
-# {langevinSSM}
+# `{langevinSSM}` <img src="man/figures/logo.png" align="right" height="200" alt="" />
 
 #### Habitat-driven Langevin Diffusion with Spatial Uncertainty
 
@@ -24,18 +24,94 @@ estimation.
 
 ## Installation
 
-One can install the `langevinSSM` package from CRAN using the following
-command:
-
-``` r
+<!--
+One can install the `langevinSSM` package from CRAN using the following command:
+&#10;``` r
 install.packages("langevinSSM") 
 ```
+-->
 
-Alternatively, one can install the package from GitHub using the
+### Pre-built binaries (recommended)
+
+The easiest way to install `{langevinSSM}` without compiling C++ code is
+from `r-universe`:
+
+``` r
+install.packages('langevinSSM', repos = "https://bmcclintock.r-universe.dev")
+```
+
+- **Windows & Linux:** Pre-built binaries from `r-universe` already have
+  OpenMP multi-threading enabled out of the box.
+- **macOS:** Pre-built `r-universe` binaries are built with Apple’s
+  standard Clang toolchain without OpenMP support and will run
+  single-threaded. macOS users who want multi-threading should follow
+  the OpenMP instructions below to install from source.
+
+### Building from source
+
+Alternatively, the package can be installed from GitHub using the
 `remotes` package:
 
 ``` r
 remotes::install_github("bmcclintock/langevinSSM")
+```
+
+Because `{langevinSSM}` compiles C++ code (`Rcpp`, `RcppArmadillo`,
+`RcppEigen`, and `TMB`), installing from source requires
+platform-specific build tools:
+
+- **Windows:** Install [Rtools](https://r-project.org) matching your R
+  version.
+- **macOS:** Install Xcode Command Line Tools by running
+  `xcode-select --install` in Terminal (and the [GNU Fortran
+  compiler](https://r-project.org) if building dependencies from
+  source).
+- **Linux (Ubuntu/Debian):** Install the R development toolchain
+  (`sudo apt-get install r-base-dev build-essential`).
+
+### Enabling OpenMP (multi-threading)
+
+Functions such as `fitLangevin()`, `predLangevin()`, `simLangevin()`,
+`cAIC()`, `getUD()`, and `regionProb()` support multi-core
+parallelization via OpenMP (`ncores > 1`, or globally via
+`options(langevinSSM.ncores = 4)`).
+
+- **Windows & Linux:** OpenMP is enabled automatically when installing
+  pre-built binaries from `r-universe` or building from source with
+  Rtools or GCC via R’s `$(SHLIB_OPENMP_CXXFLAGS)`.
+- **macOS:** Pre-built macOS binaries and Apple’s default Clang
+  toolchain do not include OpenMP support, so `{langevinSSM}` will
+  compile single-threaded unless configured before installing from
+  source:
+  1.  Install the OpenMP runtime (`libomp`) either from
+      [mac.r-project.org/openmp](https://r-project.org) or via
+      [Homebrew](https://brew.sh) (`brew install libomp`).
+  2.  Add the OpenMP compiler and linker flags to `~/.R/Makevars` (both
+      the `Rcpp` and `TMB` libraries in `{langevinSSM}` honor
+      `~/.R/Makevars` and platform-specific variants such as
+      `~/.R/Makevars-<platform>`):
+      - **Official CRAN OpenMP runtime** (installed to `/usr/local`):
+
+        ``` makefile
+        CPPFLAGS += -Xclang -fopenmp
+        LDFLAGS += -lomp
+        ```
+
+      - **Homebrew `libomp`** (replace `/opt/homebrew` with `/usr/local`
+        on Intel Macs):
+
+        ``` makefile
+        CPPFLAGS += -Xclang -fopenmp -I/opt/homebrew/opt/libomp/include
+        LDFLAGS += -L/opt/homebrew/opt/libomp/lib -lomp
+        ```
+  3.  Install (or reinstall) `{langevinSSM}` from source so both
+      compiled libraries pick up the OpenMP flags.
+
+After installation, you can verify whether OpenMP is active in both the
+likelihood (`TMB`) and simulator (`Rcpp`) components by running:
+
+``` r
+has_omp(verbose = TRUE)
 ```
 
 ## Usage
@@ -45,6 +121,7 @@ one can use the `simLangevin` function. For example:
 
 ``` r
 library(langevinSSM)
+#> Warning: package 'langevinSSM' was built under R version 4.5.3
 library(ggplot2)
 library(terra)
 library(patchwork)
@@ -121,12 +198,12 @@ use the `formatData` and `fitLangevin` functions. For example:
 # unformatDat is example data appropriate for formatData that loads with the package
 head(unformatDat)
 #>   id                date        x        y      smaj      smin       eor x.err
-#> 1  1 2026-12-01 00:00:00 1022.110 1006.222 3.1904213 0.8238468  25.25334    NA
-#> 2  1 2026-12-01 00:00:36 1022.556 1007.536 0.2602149 0.1929297  48.24272    NA
-#> 3  1 2026-12-01 00:01:12 1021.444 1008.586 1.9072127 0.6294832 126.97307    NA
-#> 4  1 2026-12-01 00:01:48 1022.745 1007.629 0.1952989 0.0469546 126.62606    NA
-#> 5  1 2026-12-01 00:02:24 1023.500 1008.079 1.4343749 1.1175133 164.35512    NA
-#> 6  1 2026-12-01 00:03:00 1022.996 1008.430 0.8349596 0.1392169  26.87534    NA
+#> 1  1 2026-12-02 00:00:00 1022.110 1006.222 3.1904213 0.8238468  25.25334    NA
+#> 2  1 2026-12-02 00:00:36 1022.556 1007.536 0.2602149 0.1929297  48.24272    NA
+#> 3  1 2026-12-02 00:01:12 1021.444 1008.586 1.9072127 0.6294832 126.97307    NA
+#> 4  1 2026-12-02 00:01:48 1022.745 1007.629 0.1952989 0.0469546 126.62606    NA
+#> 5  1 2026-12-02 00:02:24 1023.500 1008.079 1.4343749 1.1175133 164.35512    NA
+#> 6  1 2026-12-02 00:03:00 1022.996 1008.430 0.8349596 0.1392169  26.87534    NA
 #>   y.err
 #> 1    NA
 #> 2    NA
@@ -140,12 +217,12 @@ exampleDat <- formatData(unformatDat, time.unit = "hours")
 
 head(exampleDat)
 #>   id                date   dt        x        y   lc      smaj      smin
-#> 1  1 2026-12-01 00:00:00 0.00 1022.110 1006.222 <NA> 3.1904213 0.8238468
-#> 2  1 2026-12-01 00:00:36 0.01 1022.556 1007.536 <NA> 0.2602149 0.1929297
-#> 3  1 2026-12-01 00:01:12 0.01 1021.444 1008.586 <NA> 1.9072127 0.6294832
-#> 4  1 2026-12-01 00:01:48 0.01 1022.745 1007.629 <NA> 0.1952989 0.0469546
-#> 5  1 2026-12-01 00:02:24 0.01 1023.500 1008.079 <NA> 1.4343749 1.1175133
-#> 6  1 2026-12-01 00:03:00 0.01 1022.996 1008.430 <NA> 0.8349596 0.1392169
+#> 1  1 2026-12-02 00:00:00 0.00 1022.110 1006.222 <NA> 3.1904213 0.8238468
+#> 2  1 2026-12-02 00:00:36 0.01 1022.556 1007.536 <NA> 0.2602149 0.1929297
+#> 3  1 2026-12-02 00:01:12 0.01 1021.444 1008.586 <NA> 1.9072127 0.6294832
+#> 4  1 2026-12-02 00:01:48 0.01 1022.745 1007.629 <NA> 0.1952989 0.0469546
+#> 5  1 2026-12-02 00:02:24 0.01 1023.500 1008.079 <NA> 1.4343749 1.1175133
+#> 6  1 2026-12-02 00:03:00 0.01 1022.996 1008.430 <NA> 0.8349596 0.1392169
 #>         eor x.err y.err
 #> 1 0.4407540    NA    NA
 #> 2 0.8419944    NA    NA
@@ -176,7 +253,7 @@ fit_over
 #> ---------------------------------------
 #>           Estimate Std. Error
 #> beta_cov1  -3.9130      3.882
-#> beta_cov2   0.5831      4.241
+#> beta_cov2   0.5832      4.241
 #> beta_cov3   9.2407      3.762
 #> beta_d2c    2.4002      1.327
 #> sigma       1.4617      0.042
@@ -208,7 +285,7 @@ fit_under
 #> ---------------------------------------
 #>           Estimate Std. Error
 #> beta_cov1  -4.3847      1.209
-#> beta_cov2   5.6774      1.480
+#> beta_cov2   5.6774      1.479
 #> beta_cov3   5.4978      1.420
 #> beta_d2c   -0.2021      0.191
 #> sigma       4.7914      0.561
@@ -265,19 +342,19 @@ plot(fit_under, spatialCovs = exampleCovs, data = exampleDat)
 # fixed effect estimates
 coef(fit_under) 
 #>  beta_cov1  beta_cov2  beta_cov3   beta_d2c      sigma      gamma      rho_o 
-#> -4.3846852  5.6773952  5.4977714 -0.2021206  4.7914373  0.4205945  0.0000000 
+#> -4.3847242  5.6774419  5.4978145 -0.2021188  4.7914249  0.4205962  0.0000000 
 #>      tau_1      tau_2        psi 
 #>  1.0000000  1.0000000  1.0000000
 
 # confidence intervals for fixed effects
 confint(fit_under) 
 #>                2.5 %     97.5 %
-#> beta_cov1 -6.7542736 -2.0150969
-#> beta_cov2  2.7776002  8.5771901
-#> beta_cov3  2.7136662  8.2818767
-#> beta_d2c  -0.5758765  0.1716354
-#> sigma      3.6914873  5.8913873
-#> gamma      0.2203210  0.6208680
+#> beta_cov1 -6.7541904 -2.0152580
+#> beta_cov2  2.7778331  8.5770507
+#> beta_cov3  2.7138837  8.2817454
+#> beta_d2c  -0.5758754  0.1716378
+#> sigma      3.6915637  5.8912862
+#> gamma      0.2203388  0.6208535
 #> rho_o      0.0000000  0.0000000
 #> tau_1      1.0000000  1.0000000
 #> tau_2      1.0000000  1.0000000
@@ -288,12 +365,12 @@ mu_ci <- confint(fit_under, parm= "mu")
 
 head(mu_ci)
 #>   id                date mu.x_2.5% mu.x_97.5% mu.y_2.5% mu.y_97.5%
-#> 1  1 2026-12-01 00:00:00  1022.303   1022.599  1007.436   1007.688
-#> 2  1 2026-12-01 00:00:36  1022.379   1022.637  1007.503   1007.725
-#> 3  1 2026-12-01 00:01:12  1022.452   1022.678  1007.569   1007.765
-#> 4  1 2026-12-01 00:01:48  1022.522   1022.721  1007.632   1007.808
-#> 5  1 2026-12-01 00:02:24  1022.590   1022.767  1007.693   1007.856
-#> 6  1 2026-12-01 00:03:00  1022.656   1022.815  1007.751   1007.908
+#> 1  1 2026-12-02 00:00:00  1022.303   1022.599  1007.436   1007.688
+#> 2  1 2026-12-02 00:00:36  1022.379   1022.637  1007.503   1007.725
+#> 3  1 2026-12-02 00:01:12  1022.452   1022.678  1007.569   1007.765
+#> 4  1 2026-12-02 00:01:48  1022.522   1022.721  1007.632   1007.808
+#> 5  1 2026-12-02 00:02:24  1022.590   1022.767  1007.693   1007.856
+#> 6  1 2026-12-02 00:03:00  1022.656   1022.815  1007.751   1007.908
 
 # AIC for comparing models with different fixed effects
 AIC(fit_under) 
@@ -416,7 +493,7 @@ cAIC(fit_over, data = exampleDat, spatialCovs = exampleCovs, nSims = 1000)
 ``` r
 # calculate similarity of true and estimated UDs using Bhattacharyya's affinity
 rasterOverlap(exp(UD), exp(trueUD))
-#> [1] 0.9466614
+#> [1] 0.9466618
 ```
 
 #### Regional presence probability
@@ -584,7 +661,7 @@ fit_barrier_est
 #> Observation model: Gaussian 
 #> Convergence:       Successful 
 #> Max Log-Likelihood: -3760.842 
-#> Optimization time:  1.06 seconds
+#> Optimization time:  1.04 seconds
 #> Barrier penalty:    estimate
 #> 
 #> Parameter Estimates (Natural Scale):

@@ -45,8 +45,6 @@ land <- st_read(gshhg, quiet = TRUE)
 # water = 1 (allowed), land = 0 (restricted): a cell is land if its center is inside a GSHHG polygon
 mask <- terra::rasterize(terra::vect(land), terra::rast(covs_buffered$bathy), field = 0, background = 1)
 plotRaster(mask,extent=origextent)
-maskBuff <- maskBuffer(mask,bufferCells=0)
-plotRaster(maskBuff,extent=origextent)
 
 # exact signed distance (m) from each cell centre to the GSHHG coastline (positive at sea, negative on land)
 barrier <- prepBarrier(land, template = covs_buffered$bathy, restricted = TRUE)
@@ -75,7 +73,7 @@ narRaw$x.err[floc_idx] <- narRaw$y.err[floc_idx] <- 50
 
 narDat <- narFilt <- formatData(narRaw, id="ID", date="datetime_UTC", coord=c("X","Y"), lc = "loc_class")
 
-covs <- list(bathy=scale(bathy * maskBuff))   # habitat covariates only; the barrier is given separately
+covs <- list(bathy=scale(bathy * mask))   # habitat covariates only; the barrier is given separately
 
 # number of locations in land cells (ETOPO land mask: 8384, 40%)
 leaksDat <- maskLeakage(narDat,mask, level=1.e-6, tolerance=0,coord=c("x","y"))
@@ -83,7 +81,7 @@ leaksDat <- maskLeakage(narDat,mask, level=1.e-6, tolerance=0,coord=c("x","y"))
 plotRaster(mask,extent = origextent)+geom_point(aes(x=x,y=y),data=narFilt,col="#E69F00")
 
 # starting path: each track routed around land
-narFilt <- routeTracks(narFilt,maskBuff)                     # ~14 min with the GSHHG mask (finer fjords), seconds with ETOPO
+narFilt <- routeTracks(narFilt,mask)                     # ~14 min with the GSHHG mask (finer fjords), seconds with ETOPO
 leaksRoute <- maskLeakage(narFilt,mask, level=1, tolerance=res(mask)[1]*2+1,coord=c("mu.x_pr","mu.y_pr"))
 
 onset <- 5000
@@ -99,12 +97,12 @@ narFit <- fitLangevin(narFilt, model = model, spatialCovs = covs, barrier = barr
 
 narFit
 
-plot(narFit,spatialCovs=covs,data=narFilt,extent=origextent,normalize=TRUE,maskRast=maskBuff)
+plot(narFit,spatialCovs=covs,data=narFilt,extent=origextent,normalize=TRUE,maskRast=mask)
 # number of estimated locations with no support less than 1 cell inland
 narLeaks <- maskLeakage(narFit,mask,level=1,tolerance = res(mask)[1]+1.e-6)
 
 narSim <- simLangevin(model=narFit,data=narFilt,spatialCovs=covs,conditional=FALSE,timeStep="5 mins")
-plot(narSim,spatialCovs=covs,extent=origextent,maskRast=maskBuff)
+plot(narSim,spatialCovs=covs,extent=origextent,maskRast=mask)
 simLeaks <- maskLeakage(narSim,mask,level=1,tolerance = res(mask)[1]+1.e-6)
 
 # hierarchical analysis

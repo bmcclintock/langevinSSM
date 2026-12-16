@@ -15,20 +15,63 @@ knitr::opts_chunk$set(
 
 
 
-# {langevinSSM} 
+# `{langevinSSM}` <img src="man/figures/logo.png" align="right" height="200" alt="" />
 
 ####  Habitat-driven Langevin Diffusion with Spatial Uncertainty
 
 `{langevinSSM}` is an R package for simulating and fitting the habitat-driven Langevin diffusion to animal tracking data subject to location measurement error and temporal irregularity. The habitat-driven Langevin diffusion provides inferences about both habitat selection and utilization distributions. The package provides tools for simulating animal movement paths (`simLangevin`) and fitting the Langevin diffusion model to observed tracking data (`fitLangevin`). It can also enforce barrier constraints (e.g., land for marine animals). Location measurement error can take the form of  (older) Argos Least Squares-based locations, (newer) Argos Kalman Filter-based locations with error ellipse information, or general x- and y-axis errors (e.g. for GPS data). The Langevin diffusion is a continuous-time model in state-space form that estimates the underlying movement process while accounting for location measurement error and associated uncertainty in the spatial (habitat) covariates. Template Model Builder {TMB} is used for fast estimation. 
 
 ## Installation 
+
+<!--
 One can install the `langevinSSM` package from CRAN using the following command:
-```{r, eval = FALSE}
+```{r cran, eval = FALSE}
 install.packages("langevinSSM") 
-``` 
-Alternatively, one can install the package from GitHub using the `remotes` package:
-```{r, eval = FALSE}
+```
+-->
+
+### Pre-built binaries (recommended)
+The easiest way to install `{langevinSSM}` without compiling C++ code is from `r-universe`:
+```{r r-universe, eval = FALSE}
+install.packages('langevinSSM', repos = "https://bmcclintock.r-universe.dev")
+```
+* **Windows & Linux:** Pre-built binaries from `r-universe` already have OpenMP multi-threading enabled out of the box.
+* **macOS:** Pre-built `r-universe` binaries are built with Apple's standard Clang toolchain without OpenMP support and will run single-threaded. macOS users who want multi-threading should follow the OpenMP instructions below to install from source.
+
+### Building from source
+Alternatively, the package can be installed from GitHub using the `remotes` package:
+```{r remotes, eval = FALSE}
 remotes::install_github("bmcclintock/langevinSSM")
+```
+
+Because `{langevinSSM}` compiles C++ code (`Rcpp`, `RcppArmadillo`, `RcppEigen`, and `TMB`), installing from source requires platform-specific build tools:
+
+* **Windows:** Install [Rtools](https://r-project.org) matching your R version.
+* **macOS:** Install Xcode Command Line Tools by running `xcode-select --install` in Terminal (and the [GNU Fortran compiler](https://r-project.org) if building dependencies from source).
+* **Linux (Ubuntu/Debian):** Install the R development toolchain (`sudo apt-get install r-base-dev build-essential`).
+
+### Enabling OpenMP (multi-threading)
+Functions such as `fitLangevin()`, `predLangevin()`, `simLangevin()`, `cAIC()`, `getUD()`, and `regionProb()` support multi-core parallelization via OpenMP (`ncores > 1`, or globally via `options(langevinSSM.ncores = 4)`).
+
+* **Windows & Linux:** OpenMP is enabled automatically when installing pre-built binaries from `r-universe` or building from source with Rtools or GCC via R's `$(SHLIB_OPENMP_CXXFLAGS)`.
+* **macOS:** Pre-built macOS binaries and Apple's default Clang toolchain do not include OpenMP support, so `{langevinSSM}` will compile single-threaded unless configured before installing from source:
+  1. Install the OpenMP runtime (`libomp`) either from [mac.r-project.org/openmp](https://r-project.org) or via [Homebrew](https://brew.sh) (`brew install libomp`).
+  2. Add the OpenMP compiler and linker flags to `~/.R/Makevars` (both the `Rcpp` and `TMB` libraries in `{langevinSSM}` honor `~/.R/Makevars` and platform-specific variants such as `~/.R/Makevars-<platform>`):
+     * **Official CRAN OpenMP runtime** (installed to `/usr/local`):
+       ```makefile
+       CPPFLAGS += -Xclang -fopenmp
+       LDFLAGS += -lomp
+       ```
+     * **Homebrew `libomp`** (replace `/opt/homebrew` with `/usr/local` on Intel Macs):
+       ```makefile
+       CPPFLAGS += -Xclang -fopenmp -I/opt/homebrew/opt/libomp/include
+       LDFLAGS += -L/opt/homebrew/opt/libomp/lib -lomp
+       ```
+  3. Install (or reinstall) `{langevinSSM}` from source so both compiled libraries pick up the OpenMP flags.
+
+After installation, you can verify whether OpenMP is active in both the likelihood (`TMB`) and simulator (`Rcpp`) components by running:
+```{r has-omp, eval = FALSE}
+has_omp(verbose = TRUE)
 ```
 
 ## Usage

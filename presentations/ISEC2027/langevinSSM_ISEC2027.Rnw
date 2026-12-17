@@ -1,0 +1,442 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+% langevinSSM -- ISEC 2027, Merida, Mexico (12-minute talk)
+% Knit in RStudio: Tools > Global Options > Sweave > "Weave Rnw files using: knitr", then "Compile PDF".
+% The demos are NOT live: code chunks are eval=FALSE and the outputs/figures are pre-computed
+% (precompute/spermWhale_figures.R and precompute/narwhal_figures.R, run after spermWhale.R / narwhal.R).
+% Knitting needs only knitr: no data downloads and no model fitting.
+
+\usetheme{default}
+\usecolortheme{dove}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}{\hfill\scriptsize\insertframenumber\,/\,\inserttotalframenumber\hspace*{2mm}\vspace*{1.5mm}}
+\setbeamerfont{frametitle}{series=\bfseries}
+\setbeamercolor{frametitle}{fg=black}
+\setbeamertemplate{itemize items}{\textbullet}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs}
+\usepackage{fancyvrb}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning}
+
+\newcommand{\pkg}{\texttt{langevinSSM}}
+\newcommand{\refnote}[1]{{\color{gray}\footnotesize[#1]}}
+% include a figure if present, otherwise a labelled placeholder (figures are written by precompute/*.R)
+% Paths are relative to the folder holding this .Rnw (e.g. ~/presentations):
+%   figures/      all images        demo_output/  pre-computed console output
+% \figOr{file}{options}{how to make it}: include figures/file if it exists, otherwise draw a labelled box
+\newcommand{\figOr}[3]{\IfFileExists{figures/#1}{\includegraphics[#2]{figures/#1}}{\fbox{\parbox[c][0.5\textheight][c]{0.42\textwidth}{\centering\tiny Missing: \texttt{\detokenize{figures/#1}}\\[1ex]\detokenize{#3}}}}}
+
+\title{{\Huge {\tt \texttt{langevinSSM}}} \\ \vspace{0.5em} R package for inferring resource selection and utilization distributions from animal location data subject to measurement error, irregular sampling, and spatial constraints}
+\author{Brett T. McClintock}
+\institute{Marine Mammal Laboratory, NOAA-NMFS Alaska Fisheries Science Center, Seattle, USA}
+\date{ISEC 2027 \quad M\'erida, Mexico}
+
+\begin{document}
+
+<<setup, include=FALSE>>=
+library(knitr)
+opts_chunk$set(eval = FALSE, echo = TRUE, size = "scriptsize", tidy = FALSE)
+@
+
+%-------------------------------------------------------------------------------------------------
+\begin{frame}[plain]
+  \titlepage
+  \begin{tikzpicture}[remember picture, overlay]
+    \node[anchor=south east, xshift=-0.6cm, yshift=0cm] at (current page.south east)
+      {\includegraphics[height=2.5cm]{\Sexpr{system.file("help", "figures", "logo.png", package = "langevinSSM")}}};
+  \end{tikzpicture}
+\end{frame}
+
+%-------------------------------------------------------------------------------------------------
+\begin{frame}{Who is Langevin?}
+  \begin{columns}[c]
+    \column{0.40\textwidth}
+      \centering
+      \figOr{EinsteinEhrenfestKamerlingh-OnnesWeiss.jpg}{height=0.80\textheight}{download from Wikimedia Commons}\\[-0.3ex]
+      {\tiny Leiden, 1920. Public domain (Wikimedia Commons).}
+    \column{0.58\textwidth}
+      \small
+      \begin{itemize}
+        \item Einstein (1905): Brownian motion, i.e.\ particles wandering aimlessly
+        \item Langevin (1908): add a \alert{force} (and friction) to the random walk
+        \item Langevin is seated in front of the chalkboard
+      \end{itemize}
+      \vspace{0.8em}
+      The file name on Wikimedia:\\[0.3em]
+      \centerline{\texttt{\footnotesize EinsteinEhrenfestKamerlingh-OnnesWeiss.jpg}}
+      \vspace{0.6em}
+      \pause
+      \alert{Langevin is in the picture, but not in the data.}\\[0.3em]
+      He is there, he just wasn't observed.\\[0.3em]
+      Sounds like a job for a \textbf{state-space model}...
+  \end{columns}
+\end{frame}
+
+%-------------------------------------------------------------------------------------------------
+\begin{frame}{The problem}
+  \begin{itemize}
+    \item Tracking data are used to learn how animals select habitat and use space
+    \item Telemetry is messy, especially in the ocean:
+      \begin{itemize}
+        \item measurement error (Argos: 100s of m to 10s of km; Fastloc GPS: 10s to 100s of m)
+        \item irregular time steps and missing fixes
+        \item hard boundaries (e.g., coastlines), yet observed fixes fall within boundaries
+      \end{itemize}
+    \item Standard RSF/SSF methods assume regular, error-free locations
+    \item Single-stage alternatives have needed custom methods and code (e.g., MCMC, particle filters)
+  \end{itemize}
+  \vspace{1em}
+  \centering
+  \alert{Goal:} single-stage, continuous-time habitat selection and utilization distributions (UDs) that handle all of the above, quickly and relatively easily
+\end{frame}
+
+%-------------------------------------------------------------------------------------------------
+\begin{frame}{Habitat-driven Langevin diffusion state-space model}
+  \refnote{Michelot et al.\ 2019; Michelot \& Hanks 2024; Dupont et al.\ 2026}\\[0.4em]
+  Utilization distribution (RSF form):
+  \[
+    \pi(\bm{\mu}) \propto \exp\!\big(\mathbf{c}(\bm{\mu})^\top\bm{\beta}\big)
+  \]
+  Movement is driven up the gradient of $\log\pi$:
+  \begin{align*}
+    \text{overdamped:}\quad & d\bm{\mu}_t = \tfrac{\sigma^2}{2}\nabla\log\pi(\bm{\mu}_t)\,dt + \sigma\, d\mathbf{W}_t\\
+    \text{underdamped:}\quad & d\bm{\mu}_t = \mathbf{v}_t\,dt,\qquad
+      d\mathbf{v}_t = \big(\sigma^2\nabla\log\pi(\bm{\mu}_t) - \gamma\mathbf{v}_t\big)dt + \sigma\sqrt{2\gamma}\,d\mathbf{W}_t
+  \end{align*}
+  Observations: $\mathbf{y}_t \mid \bm{\mu}_t \sim \text{Normal},\ t,\ \text{or pseudo-Huber}$ \quad (Argos ellipses, GPS SDs)
+  \vspace{0.5em}
+  \begin{itemize}\small
+    \item $\pi$ is the long-run UD: it comes straight from $\hat{\bm\beta}$, so no simulation is needed
+    \item Continuous time, so parameters don't depend on the sampling interval
+    \item Maximum likelihood with \texttt{TMB} \refnote{Kristensen et al.\ 2016}: the Laplace approximation integrates over the true path $\bm{\mu}$ (and velocities $\mathbf{v}$) and, hence, over the (unobserved) spatial covariates $\mathbf{c}(\bm{\mu})$ along that path
+  \end{itemize}
+\end{frame}
+
+%-------------------------------------------------------------------------------------------------
+\begin{frame}{Workflow}
+  \centering
+  \resizebox{!}{0.84\textheight}{%
+  \begin{tikzpicture}[
+    >=Stealth,
+    func/.style={rectangle, draw=black, thick, fill=white, minimum width=3.6cm, minimum height=0.8cm, font=\ttfamily, align=center},
+    obj/.style={rectangle, draw=black, thick, fill=black, text=white, minimum width=3.6cm, minimum height=0.8cm, font=\ttfamily, align=center},
+    raw/.style={rectangle, draw=black, thick, dashed, fill=white, minimum width=3.6cm, minimum height=0.8cm, font=\bfseries, align=center},
+    plotnode/.style={rectangle, draw=black, thick, fill=white, minimum width=1.4cm, minimum height=0.8cm, font=\ttfamily, align=center},
+    line/.style={draw, thick, ->}
+  ]
+  \def\rowA{0}\def\rowB{-1.6}\def\rowC{-3.2}\def\rowD{-4.8}\def\rowE{-6.4}\def\rowF{-8.0}\def\rowG{-9.6}\def\rowH{-11.2}
+  \def\colLabels{-9.3}\def\colFeedPred{-8.8}\def\colFeedFit{-4.4}\def\colPred{-6.6}\def\colSim{-2.2}
+  \def\colRes{-2.2}\def\colC{2.2}\def\colPlotC{5.2}\def\colHier{2.2}\def\colUD{6.6}
+
+  \node[anchor=east, font=\bfseries\sffamily] at (\colLabels, \rowA) {Data preparation};
+  \node[anchor=east, font=\bfseries\sffamily] at (\colLabels, \rowD) {Model fitting};
+  \node[anchor=east, font=\bfseries\sffamily, align=left] at (\colLabels, \rowF) {Post-processing\\[-0.2ex]\quad \& diagnostics};
+
+  \node[raw]  (data)       at (\colC, \rowA) {Data};
+  \node[func] (formatFun)  at (\colC, \rowB) {formatData};
+  \node[obj]  (dataObj)    at (\colC, \rowC) {dataLangevin};
+  \node[func] (fitFun)     at (\colC, \rowD) {fitLangevin};
+  \node[obj]  (fitObj)     at (\colC, \rowE) {fitLangevin};
+  \node[func] (simFun)     at (\colSim, \rowA) {simLangevin};
+  \node[obj]  (simObj)     at (\colSim, \rowB) {simLangevin};
+  \node[func] (predFun)    at (\colPred, \rowF) {predLangevin};
+  \node[obj]  (predObj)    at (\colPred, \rowG) {predLangevin};
+  \node[func] (residFun)   at (\colRes, \rowF) {residuals};
+  \node[obj]  (resObj)     at (\colRes, \rowG) {resLangevin};
+  \node[func] (hierFun)    at (\colHier, \rowF) {hierLangevin};
+  \node[obj]  (hierObj)    at (\colHier, \rowG) {hierLangevin};
+  \node[func] (udFun)      at (\colUD, \rowF) {getUD};
+  \node[obj]  (udObj)      at (\colUD, \rowG) {udLangevin};
+  \node[plotnode] (plotSim)    at (\colSim, \rowC) {plot};
+  \node[plotnode] (plotData)   at (\colPlotC, \rowC) {plot};
+  \node[plotnode] (plotFit)    at (\colPlotC, \rowE) {plot};
+  \node[plotnode] (plotPred)   at (\colPred, \rowH) {plot};
+  \node[plotnode] (plotRes)    at (\colRes, \rowH) {plot};
+  \node[plotnode] (plotUDnode) at (\colUD, \rowH) {plotUD};
+
+  \draw[line, dashed] (data) -- (formatFun);
+  \draw[line] (formatFun) -- (dataObj);
+  \draw[line] (dataObj) -- (fitFun);
+  \draw[line] (fitFun) -- (fitObj);
+  \draw[line] (simFun) -- (simObj);
+  \draw[line] (simObj) -- (plotSim);
+  \draw[line] (simObj.east) -| (0.0, \rowD) -- (fitFun.west);
+  \draw[thick] (fitObj.south) -- (\colC, -7.2) coordinate (split);
+  \draw[line] (split) -| (predFun.north);
+  \draw[line] (split) -| (residFun.north);
+  \draw[line] (split) -| (hierFun.north);
+  \draw[line] (split) -| (udFun.north);
+  \draw[line] (predFun) -- (predObj);
+  \draw[line] (residFun) -- (resObj);
+  \draw[line] (hierFun) -- (hierObj);
+  \draw[line] (udFun) -- (udObj);
+  \draw[line] (hierObj.east) -- (4.4, \rowG) |- (udFun.west);
+  \draw[line] (dataObj) -- (plotData);
+  \draw[line] (fitObj) -- (plotFit);
+  \draw[line] (resObj) -- (plotRes);
+  \draw[line] (predObj) -- (plotPred);
+  \draw[line] (udObj) -- (plotUDnode);
+  \draw[line] (fitObj.west) -- (\colFeedFit, \rowE) |- ([yshift=-1.5mm]simFun.west);
+  \draw[line] (predObj.west) -- (\colFeedPred, \rowG) |- ([yshift=1.5mm]simFun.west);
+  \end{tikzpicture}}\\
+  {\scriptsize White: functions. \quad Black: returned objects.}
+\end{frame}
+
+%-------------------------------------------------------------------------------------------------
+\begin{frame}{What's in the box}
+  \small
+  \begin{columns}[t]
+    \column{0.5\textwidth}
+      \textbf{Data \& observation model}
+      \begin{itemize}\footnotesize
+        \item Argos ellipses, Argos LS classes, (Fastloc) GPS SDs, all mixed in one track
+        \item Gaussian, $t$, or pseudo-Huber errors, by error type
+        \item Estimable error scalings% ($\psi$, $\tau$, $\rho_o$)
+        \item \texttt{predTimes}: missing data, prediction times, smaller Euler steps
+      \end{itemize}
+      \textbf{Habitat}
+      \begin{itemize}\footnotesize
+        \item Specified as list of \texttt{terra} \texttt{SpatRaster} objects
+        \item \texttt{formula =} $\sim$\,\texttt{bathy + bathy\textasciicircum2 + slope}
+        %\item \texttt{smoothCovs}, \texttt{relativeSelection}
+      \end{itemize}
+    \column{0.5\textwidth}
+      \textbf{Spatial constraints} \refnote{Delporte et al.\ 2025}
+      \begin{itemize}\footnotesize
+        \item \texttt{prepBarrier}: signed distance field to the coastline (polygons or mask)
+        \item Barrier force inside the dynamics: a ``hard wall'' tied to the stability limit or estimated
+        %\item \texttt{routeTracks}, \texttt{maskLeakage}, \texttt{maskBuffer}
+      \end{itemize}
+      \textbf{Inference \& checking}
+      \begin{itemize}\footnotesize
+        \item \texttt{getUD} (including uncertainty)%, \texttt{regionProb}, \texttt{rasterOverlap}
+        \item \texttt{hierLangevin}: population level \refnote{Johnson et al.\ 2022}
+        \item OSA residuals, AIC/\texttt{cAIC}, \texttt{simLangevin}
+      \end{itemize}
+  \end{columns}
+  \vspace{2em}
+  \centering\alert{Fast:} about 14 s for 25{,}000 observations on a modern laptop (OpenMP: \texttt{ncores})
+\end{frame}
+
+%-------------------------------------------------------------------------------------------------
+<<simResults, include=FALSE, eval=TRUE>>=
+simFile <- "demo_output/simulation_results.rds"
+simRes <- if (file.exists(simFile)) readRDS(simFile) else
+  list(nbAnimals = 5, obsPerAnimal = 5000, beta_true = c(-4, 6, 5, -0.1),
+       beta_hat = c(-4.16, 6.19, 5.02, -0.13), BA = 0.9903)
+fmtInt <- function(x) gsub(",", "{,}", format(x, big.mark = ",", scientific = FALSE))
+fmtVec <- function(x, digits = NULL)
+  paste(if (is.null(digits)) format(x, drop0trailing = TRUE, trim = TRUE)
+        else formatC(x, format = "f", digits = digits), collapse = ", ")
+@
+
+\begin{frame}[fragile]{Does it work? Simulated tracks}
+  \begin{columns}[c]
+    \column{0.6\textwidth}
+      \centering
+      \figOr{sim.png}{height=0.8\textheight}{run precompute/simulation.R}
+    \column{0.5\textwidth}
+      \small
+      \begin{itemize}
+        \item \Sexpr{simRes$nbAnimals} underdamped tracks of \Sexpr{fmtInt(simRes$obsPerAnimal)} observations each
+        \item Argos-like error ellipses
+        \item \Sexpr{length(simRes$beta_true)} covariates, $\bm\beta = (\Sexpr{fmtVec(simRes$beta_true)})$
+        \item $\hat{\bm\beta} = (\Sexpr{fmtVec(simRes$beta_hat, 2)})$
+        \item True vs.\ estimated UD: Bhattacharyya affinity $= \Sexpr{formatC(simRes$BA, format = "f", digits = 4)}$
+      \end{itemize}
+  \end{columns}
+  \vspace{-1.7em}
+<<sim>>=
+fit   <- fitLangevin(formatDat, model = "underdamped", spatialCovs = exampleCovs)
+
+estUD <- getUD(spatialCovs = exampleCovs, fit = fit)
+
+rasterOverlap(trueUD, estUD)
+@
+\end{frame}
+
+%-------------------------------------------------------------------------------------------------
+\begin{frame}[fragile]{Demo 1: sperm whales, Gulf of Mexico (Argos error radius)}
+  \begin{columns}[t]
+    \column{0.50\textwidth}
+<<sw1>>=
+data_prep  <- formatData(data)
+
+cov_list_s <- smoothCovs(cov_list,
+                         sd = res(bathy)[1])
+
+mod_t <- fitLangevin(data_prep,
+           model = "underdamped",
+           spatialCovs = cov_list_s,
+           formula = ~ bathy + bathy^2 + slope,
+           obs_dist = "t",
+           par = list(tau = c(1, 1), df = 5))
+
+summary(mod_t)
+@
+    \vspace{-0.6em}
+    \footnotesize
+    \begin{itemize}
+      \item 7 whales, 1{,}725 Argos fixes
+      \item $t$ errors absorb outliers ($\hat\nu \approx 9.8$)
+      \item Selection peaks near 950 m depth; whales avoid steep slopes
+    \end{itemize}
+    \column{0.50\textwidth}
+\VerbatimInput[fontsize=\tiny, frame=single, rulecolor=\color{gray}]{demo_output/spermWhale_summary.txt}
+  \end{columns}
+\end{frame}
+
+%-------------------------------------------------------------------------------------------------
+\begin{frame}[fragile]{Demo 1: Sperm whale UD and relative selection for depth}
+  \begin{columns}[c]
+    \column{0.6\textwidth}
+      \centering
+      \figOr{spermWhale_UD.png}{width=\textwidth}{run precompute/spermWhale_figures.R}
+    \column{0.5\textwidth}
+      \centering
+      \figOr{spermWhale_relSel.png}{width=\textwidth}{run precompute/spermWhale_figures.R}
+  \end{columns}
+  \vspace{-1em}
+<<sw3>>=
+plot(mod_t, data = data_prep, spatialCovs = cov_list_s, log = FALSE)
+
+relativeSelection(mod_t, spatialCovs = cov_list_s, cov = "bathy", orig_spatialCovs = cov_list)
+@
+\end{frame}
+
+%-------------------------------------------------------------------------------------------------
+\begin{frame}[fragile]{Demo 2: narwhals, Tasiujaq (Eclipse Sound), Canada}
+  {\footnotesize 10 narwhals, 20{,}239 locations (12{,}855 Fastloc GPS + 7{,}384 Argos error ellipse) \refnote{Dupont et al.\ 2026}}
+<<nar1>>=
+narFilt <- formatData(narRaw, id = "ID", date = "datetime_UTC", coord = c("X", "Y"),
+                      lc = "loc_class")
+
+narFilt <- routeTracks(narFilt, maskRast = mask)           # starting path around land
+
+narPar <- list(beta = 0, sigma = 3000, gamma = 1, # movement
+               psi = 15, psi_maj = 0.6, b_maj = 0.4, b_min = 0.4, # error ellipse
+               tau = c(1, 1), rho_o = 0, # error SDs
+               mu  = cbind(narFilt$mu.x_pr, narFilt$mu.y_pr)) # latent locations
+
+barrier <- prepBarrier(land, template = bathy, restricted = TRUE)  # signed distance (m)
+
+narFit <- fitLangevin(narFilt,
+                      model = "underdamped",
+                      spatialCovs = list(bathy = bathy),
+                      barrier = barrier,
+                      lambda = "tied", # barrier strength
+                      par = narPar)
+@
+  {\footnotesize The barrier is part of the dynamics: no pre- or post-processing to push locations off land.}
+\end{frame}
+
+%-------------------------------------------------------------------------------------------------
+\begin{frame}[fragile]{Demo 2: pooled narwhal fit}
+ \vspace{-1.4em}
+  \begin{columns}[T]
+    \column{0.40\textwidth}
+<<nar1b>>=
+summary(narFit)
+@
+    \vspace{-1.25em}
+    \IfFileExists{demo_output/narwhal_summary.txt}{\VerbatimInput[fontsize=\tiny, frame=single, rulecolor=\color{gray}]{demo_output/narwhal_summary.txt}}{\fbox{\parbox[c][0.4\textheight][c]{0.9\textwidth}{\centering\tiny Missing: \texttt{demo\_output/narwhal\_summary.txt}}}}
+    \column{0.58\textwidth}
+    \vspace{0.75em}
+      \centering
+      \IfFileExists{figures/narwhal_fit.pdf}{\includegraphics[height=0.85\textheight,width=\textwidth,keepaspectratio]{figures/narwhal_fit.png}}{\figOr{narwhal_UD.png}{height=0.70\textheight,width=\textwidth,keepaspectratio}{run precompute/narwhal_figures.R}}\\[0.3em]
+      \footnotesize Estimated paths (orange) stay in the fjords, even where Argos fixes (grey) fall far inland
+  \end{columns}
+\end{frame}
+
+%%-------------------------------------------------------------------------------------------------
+%\begin{frame}{Demo 2: estimated Argos error}
+%  \centering
+%  \figOr{narwhal_error_ellipses.png}{width=\textwidth,height=0.64\textheight,keepaspectratio}{run precompute/narwhal_ellipses.R}\\[0.2em]
+%  {\small {\color{gray!70!black}dashed: reported Kalman filter ellipse} \quad {\color{red!70!black}solid: fitted ellipse}}\\[0.4em]
+%  {\small Error scalings shared by all classes, estimated with the movement model.\\ Panels: median ellipse per class. Fitted ellipses are rounder, and smaller for the worst classes.}
+%\end{frame}
+%-------------------------------------------------------------------------------------------------
+
+\begin{frame}[fragile]{Demo 2: population-level inference}
+  %\vspace{-0.9em}
+  {\small Two-stage approach \refnote{Johnson et al.\ 2022}: fit each narwhal, then pool the fits hierarchically}
+  <<nar2>>=
+narHier <- hierLangevin(fits, params = "movement")   # fits: one fitLangevin per narwhal
+
+popUD   <- getUD(spatialCovs = covs, fit = narHier, nSims = 1000, maskRast = mask)
+@
+  \begin{columns}[T]
+    \column{0.635\textwidth}
+      \centering
+      {\footnotesize\textbf{Individual and population estimates}}\\[0.1em]
+      \figOr{narwhal_hier.png}{width=\textwidth,height=0.53\textheight,keepaspectratio}{run precompute/narwhal_hier.R}
+    \column{0.355\textwidth}
+      \centering
+      {\footnotesize\textbf{Population UD}}\\[0.1em]
+      \figOr{narwhal_popUD.png}{width=\textwidth,height=0.53\textheight,keepaspectratio}{run precompute/narwhal_hier.R}
+  \end{columns}
+  \vspace{0.1em}
+  {\small Depth selection: \alert{little heterogeneity} among individuals (small $\mathrm{\sigma}_{\beta}$)\\
+   Speed ($\sigma$) and autocorrelation ($\gamma$): \alert{clear individual differences}}
+\end{frame}
+
+%-------------------------------------------------------------------------------------------------
+\begin{frame}{Summary}
+\vspace{0.1cm}
+  \begin{itemize}
+    \item \pkg{} gives single-stage, continuous-time habitat selection \emph{and} UDs from error-prone, irregular tracks
+    \vspace{0.2cm}
+    \item Argos, Fastloc GPS and GPS (together); missing data; heavy-tailed errors
+    \vspace{0.2cm}
+    \item Coastlines and other barriers built into the dynamics
+    \vspace{0.2cm}
+    \item Individual and population-level inference
+    \vspace{0.2cm}
+    \item Tools to assess fits: OSA residuals, (c)AIC, simulatio
+    \vspace{0.2cm}
+    \item Optimization can be challenging, especially with barriers (\texttt{checkFit}, \texttt{fixFolds})n
+    \vspace{0.2cm}
+    \item Fast: Laplace approximation in \texttt{TMB}, with OpenMP
+  \end{itemize}
+\end{frame}
+
+%-------------------------------------------------------------------------------------------------
+\begin{frame}[fragile]{Installation}
+\vspace{0.1cm}
+{To install from \texttt{r-universe}:}
+<<install>>=
+install.packages('langevinSSM', repos = 'https://bmcclintock.r-universe.dev')
+@
+{To install from \texttt{GitHub}:}
+<<install2>>=
+remotes::install_github('bmcclintock/langevinSSM')
+@
+\vspace{3em}
+\url{https://github.com/bmcclintock/langevinSSM}
+  \begin{tikzpicture}[remember picture, overlay]
+    \node[anchor=south east, xshift=-0.6cm, yshift=0.5cm] at (current page.south east)
+      {\includegraphics[height=2.5cm]{\Sexpr{system.file("help", "figures", "logo.png", package = "langevinSSM")}}};
+  \end{tikzpicture}
+\end{frame}
+
+%-------------------------------------------------------------------------------------------------
+\begin{frame}{Thank you!}
+  \vspace{0.4em}
+  \alert{{\footnotesize Special thanks: Fanny Dupont, Marie Auger-M\'eth\'e, Th\'eo Michelot, co-authors of Dupont et al.\ (2026), and participants in the 2025 MOVE Workshop in Madeira, Portugal.}}\\[0.3em]
+  \vspace{0.6em}
+  \scriptsize
+  \begin{itemize}
+    \item Delporte, A., Ditlevsen, S.\ \& Samson, A.\ (2025) Spatial constraints improve filtering of measurement noise from animal tracks. arXiv:2511.22430.
+    \item Dupont, F., McClintock, B.T., Fischer, J.-O., Marcoux, M., Hussey, N.E.\ \& Auger-M\'eth\'e, M.\ (2026) Inferring resource selection and utilization distributions from irregular and error-prone animal tracking data. arXiv:2606.12566.
+    \item Johnson, D.S., Brost, B.M.\ \& Hooten, M.B.\ (2022) Greater than the sum of its parts: computationally flexible Bayesian hierarchical modeling. \emph{JABES}.
+    \item Kristensen, K., Nielsen, A., Berg, C.W., Skaug, H.\ \& Bell, B.M.\ (2016) TMB: automatic differentiation and Laplace approximation. \emph{Journal of Statistical Software}.
+    \item Michelot, T., Gloaguen, P., Blackwell, P.G.\ \& \'Etienne, M.-P.\ (2019) The Langevin diffusion as a continuous-time model of animal movement and habitat selection. \emph{Methods in Ecology and Evolution}.
+    \item Michelot, T.\ \& Hanks, E.M.\ (2024) Multiscale modelling of animal movement with persistent dynamics. arXiv:2406.15195.
+%    \item Zheng, N., Cadigan, N.G.\ \& Thorson, J.T.\ (2026) A unifying theory for the evaluation of conditional Akaike information for mixed-effects models. \emph{Journal of Statistical Computation and Simulation}.
+  \end{itemize}
+\end{frame}
+
+\end{document}

@@ -31,7 +31,7 @@
 
 \title{{\Huge {\tt \texttt{langevinSSM}}} \\ \vspace{0.5em} R package for inferring resource selection and utilization distributions from animal location data subject to measurement error, irregular sampling, and spatial constraints}
 \author{Brett T. McClintock}
-\institute{Marine Mammal Laboratory, NOAA-NMFS Alaska Fisheries Science Center, Seattle, USA}
+\institute{Marine Mammal Laboratory \\ NOAA-NMFS Alaska Fisheries Science Center \\ Seattle, USA}
 \date{ISEC 2027 \quad M\'erida, Mexico}
 
 \begin{document}
@@ -45,8 +45,8 @@ opts_chunk$set(eval = FALSE, echo = TRUE, size = "scriptsize", tidy = FALSE)
 \begin{frame}[plain]
   \titlepage
   \begin{tikzpicture}[remember picture, overlay]
-    \node[anchor=south east, xshift=-0.6cm, yshift=0cm] at (current page.south east)
-      {\includegraphics[height=2.5cm]{\Sexpr{system.file("help", "figures", "logo.png", package = "langevinSSM")}}};
+    \node[anchor=south east, xshift=-0.6cm, yshift=0.5cm] at (current page.south east)
+      {\includegraphics[height=3.5cm]{\Sexpr{system.file("help", "figures", "logo.png", package = "langevinSSM")}}};
   \end{tikzpicture}
 \end{frame}
 
@@ -347,7 +347,7 @@ summary(narFit)
     \vspace{0.75em}
       \centering
       \IfFileExists{figures/narwhal_fit.pdf}{\includegraphics[height=0.85\textheight,width=\textwidth,keepaspectratio]{figures/narwhal_fit.png}}{\figOr{narwhal_UD.png}{height=0.70\textheight,width=\textwidth,keepaspectratio}{run precompute/narwhal_figures.R}}\\[0.3em]
-      \footnotesize Estimated paths (orange) stay in the fjords, even where Argos fixes (grey) fall far inland
+      \scriptsize Estimated paths (orange) stay in the fjords, even where Argos fixes (grey) fall far inland
   \end{columns}
 \end{frame}
 
@@ -395,11 +395,11 @@ popUD   <- getUD(spatialCovs = covs, fit = narHier, nSims = 1000, maskRast = mas
     \vspace{0.2cm}
     \item Individual and population-level inference
     \vspace{0.2cm}
-    \item Tools to assess fits: OSA residuals, (c)AIC, simulatio
-    \vspace{0.2cm}
-    \item Optimization can be challenging, especially with barriers (\texttt{checkFit}, \texttt{fixFolds})n
+    \item Tools to assess fits: OSA residuals, (c)AIC, simulation
     \vspace{0.2cm}
     \item Fast: Laplace approximation in \texttt{TMB}, with OpenMP
+    \vspace{0.2cm}
+    \item \color{red} {Optimization can be challenging, especially with barriers (\texttt{checkFit}, \texttt{fixFolds})}
   \end{itemize}
 \end{frame}
 
@@ -418,7 +418,7 @@ remotes::install_github('bmcclintock/langevinSSM')
 \url{https://github.com/bmcclintock/langevinSSM}
   \begin{tikzpicture}[remember picture, overlay]
     \node[anchor=south east, xshift=-0.6cm, yshift=0.5cm] at (current page.south east)
-      {\includegraphics[height=2.5cm]{\Sexpr{system.file("help", "figures", "logo.png", package = "langevinSSM")}}};
+      {\includegraphics[height=3.5cm]{\Sexpr{system.file("help", "figures", "logo.png", package = "langevinSSM")}}};
   \end{tikzpicture}
 \end{frame}
 

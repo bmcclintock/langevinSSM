@@ -46,8 +46,8 @@ remotes::install_github("bmcclintock/langevinSSM")
 
 Because `{langevinSSM}` compiles C++ code (`Rcpp`, `RcppArmadillo`, `RcppEigen`, and `TMB`), installing from source requires platform-specific build tools:
 
-* **Windows:** Install [Rtools](https://r-project.org) matching your R version.
-* **macOS:** Install Xcode Command Line Tools by running `xcode-select --install` in Terminal (and the [GNU Fortran compiler](https://r-project.org) if building dependencies from source).
+* **Windows:** Install [Rtools](https://www.r-project.org) matching your R version.
+* **macOS:** Install Xcode Command Line Tools by running `xcode-select --install` in Terminal (and the [GNU Fortran compiler](https://www.r-project.org) if building dependencies from source).
 * **Linux (Ubuntu/Debian):** Install the R development toolchain (`sudo apt-get install r-base-dev build-essential`).
 
 ### Enabling OpenMP (multi-threading)
@@ -55,7 +55,7 @@ Functions such as `fitLangevin()`, `predLangevin()`, `simLangevin()`, `cAIC()`, 
 
 * **Windows & Linux:** OpenMP is enabled automatically when installing pre-built binaries from `r-universe` or building from source with Rtools or GCC via R's `$(SHLIB_OPENMP_CXXFLAGS)`.
 * **macOS:** Pre-built macOS binaries and Apple's default Clang toolchain do not include OpenMP support, so `{langevinSSM}` will compile single-threaded unless configured before installing from source:
-  1. Install the OpenMP runtime (`libomp`) either from [mac.r-project.org/openmp](https://r-project.org) or via [Homebrew](https://brew.sh) (`brew install libomp`).
+  1. Install the OpenMP runtime (`libomp`) either from [mac.r-project.org/openmp](https://www.r-project.org) or via [Homebrew](https://brew.sh) (`brew install libomp`).
   2. Add the OpenMP compiler and linker flags to `~/.R/Makevars` (both the `Rcpp` and `TMB` libraries in `{langevinSSM}` honor `~/.R/Makevars` and platform-specific variants such as `~/.R/Makevars-<platform>`):
      * **Official CRAN OpenMP runtime** (installed to `/usr/local`):
        ```makefile

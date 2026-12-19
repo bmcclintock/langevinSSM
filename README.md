@@ -60,11 +60,11 @@ Because `{langevinSSM}` compiles C++ code (`Rcpp`, `RcppArmadillo`,
 `RcppEigen`, and `TMB`), installing from source requires
 platform-specific build tools:
 
-- **Windows:** Install [Rtools](https://r-project.org) matching your R
-  version.
+- **Windows:** Install [Rtools](https://www.r-project.org) matching your
+  R version.
 - **macOS:** Install Xcode Command Line Tools by running
   `xcode-select --install` in Terminal (and the [GNU Fortran
-  compiler](https://r-project.org) if building dependencies from
+  compiler](https://www.r-project.org) if building dependencies from
   source).
 - **Linux (Ubuntu/Debian):** Install the R development toolchain
   (`sudo apt-get install r-base-dev build-essential`).
@@ -84,7 +84,7 @@ parallelization via OpenMP (`ncores > 1`, or globally via
   compile single-threaded unless configured before installing from
   source:
   1.  Install the OpenMP runtime (`libomp`) either from
-      [mac.r-project.org/openmp](https://r-project.org) or via
+      [mac.r-project.org/openmp](https://www.r-project.org) or via
       [Homebrew](https://brew.sh) (`brew install libomp`).
   2.  Add the OpenMP compiler and linker flags to `~/.R/Makevars` (both
       the `Rcpp` and `TMB` libraries in `{langevinSSM}` honor
@@ -121,7 +121,6 @@ one can use the `simLangevin` function. For example:
 
 ``` r
 library(langevinSSM)
-#> Warning: package 'langevinSSM' was built under R version 4.5.3
 library(ggplot2)
 library(terra)
 library(patchwork)

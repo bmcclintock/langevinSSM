@@ -1,6 +1,6 @@
 #' Choose a fixed barrier strength
 #'
-#' Evaluates a grid of fixed barrier strengths (\code{lambda}) below the stability limit of the longest time step at
+#' Evaluates a grid of fixed barrier strengths (\code{lambda}) below the tied stiffness at the longest time step at
 #' the start values, and returns the largest one at which the objective and the path are not sensitive to rounding.
 #'
 #' @param fit A \code{fitLangevin} object that gives \code{sigma}, \code{gamma} and the observation parameters, usually
@@ -8,7 +8,7 @@
 #'   \code{scaleFactor}, \code{inner.control}, ...) are used for the evaluations.
 #' @param data The \code{dataLangevin} object to be fitted (e.g. after \code{\link{trimTracks}}).
 #' @param spatialCovs The spatial covariates used to fit \code{fit} (the barrier is taken from \code{fit}).
-#' @param mult Multiples of the stability limit of the longest time step to evaluate. Default:
+#' @param mult Multiples of the tied stiffness at the longest time step to evaluate. Default:
 #'   \code{c(0.8, 0.4, 0.2, 0.1, 0.05)}.
 #' @param ncores Threads (OpenMP) for the evaluations (the result does not depend on it). Default:
 #'   \code{getOption("langevinSSM.ncores", 1)}.
@@ -20,10 +20,7 @@
 #' @param verbose Print the grid? Default: \code{TRUE}.
 #'
 #' @details
-#' The explicit discretization of the barrier force is stable only for \code{lambda} below the stability limit
-#' of a time step (see \code{lambda = "tied"} in \code{\link{fitLangevin}}). The limit falls with the length of the step,
-#' so one fixed value is stable for all steps if it is below the limit of the longest step: that is the upper end of
-#' the grid. Within that range, a stiff barrier with short steps can still make the path problem badly conditioned.
+#' The grid uses the tied stiffness at the longest step as its reference (see \code{\link{fitLangevin}}). This is the no-overshoot threshold for overdamped movement and the spectral stability limit for underdamped movement. Within that range, a stiff barrier with short steps can still make the path problem badly conditioned.
 #' The objective is then the result of an inner optimization that is sensitive to rounding. This is tested by
 #' evaluating each lambda twice: with the likelihood as used for fitting (one part per animal), and with the same
 #' terms added in another order (the time steps alternately in two parts). The two give the same likelihood and differ only by
@@ -35,7 +32,7 @@
 #' observation parameters of \code{fit}. Take this lambda before the barrier is fitted, not after: the
 #' estimates of sigma and gamma change with lambda.
 #'
-#' @return A list with \code{lambda} (the chosen value), \code{limit} (the stability limit of the longest step) and
+#' @return A list with \code{lambda} (the chosen value), \code{limit} (the tied stiffness at the longest step) and
 #'   \code{grid} (one row per value: objectives \code{f} with the sum used for fitting and \code{f_alt} added in another order,
 #'   largest path difference, deepest path location inside the barrier, \code{repeatable}).
 #' @seealso \code{\link{fitLangevin}}, \code{\link{checkFit}}, \code{\link{fixFolds}}, \code{\link{checkRounding}}
@@ -79,7 +76,7 @@ chooseLambda <- function(fit, data, spatialCovs, mult = c(0.8, 0.4, 0.2, 0.1, 0.
   shallow <- ok[ok$deepest <= maxDepth, , drop = FALSE]
   lam <- if (nrow(shallow)) max(shallow$lambda) else max(ok$lambda)
   if (verbose) {
-    cat(sprintf("chooseLambda: lambda = %g (stability limit of the longest step: %.3g; f_alt: the sum added in another order)\n",
+    cat(sprintf("chooseLambda: lambda = %g (tied stiffness at the longest step: %.3g; f_alt: the sum added in another order)\n",
                 lam, limit))
     print(grid, row.names = FALSE)
   }

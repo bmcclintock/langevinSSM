@@ -78,11 +78,9 @@
 #'     practice for satellite tracking data.}
 #'   \item{interpolation}{\code{grad = "cubic"} or \code{"bilinear"} have a third derivative that jumps at
 #'     every grid line, which puts small steps into the Laplace objective; the optimizer can stop on one.}
-#'   \item{barrier}{with \code{lambda = "tied"} the wall strength at every step is the stability limit of that
-#'     step, which makes the barrier extremely stiff for short steps. If potential problems are found, a fixed value
-#'     below the stability limit of the longest step (\code{lambdaSuggested}, or better \code{\link{chooseLambda}})
-#'     is a better-behaved choice. A
-#'     stiff restoring force combined with an explicit discretization is the classic source of instability.}
+#'   \item{barrier}{For either model, \code{lambda = "tied"} can produce a stiff barrier at short steps.
+#'     If diagnostics indicate problems, consider testing a fixed stiffness with \code{\link{chooseLambda}}.
+#'     A softer barrier can allow greater penetration into restricted areas.}
 #' }
 #' Each check takes about as long as one to two outer iterations of the fit (the jump test: 2 objective
 #' evaluations per parameter).
@@ -116,9 +114,11 @@
 #'     area) and \code{mahal} (the residual in units of the fitted error, \eqn{\sqrt{r^\top S^{-1} r}}).}
 #'   \item{inside}{all observations inside the barrier beyond their error, with \code{path_depth}, \code{mahal} and
 #'     \code{held}, or \code{NULL}.}
-#'   \item{lambdaSuggested}{a fixed barrier strength: 0.8 x the stability limit of the longest time step at the
-#'     estimated sigma and gamma (the first value of the grid of \code{\link{chooseLambda}}, which also checks
-#'     that it gives the same objective and path when the sums are split differently), or \code{NULL}.}
+#'   \item{lambdaSuggested}{For either model with a barrier, a candidate fixed stiffness equal to 0.8 times the tied value
+#'     at the longest positive step, using fitted movement parameters (three significant digits); otherwise \code{NULL}.
+#'     The reference is the no-overshoot threshold for overdamped movement and the spectral stability limit for
+#'     underdamped movement. The multiplier is a heuristic matching the first default grid point of
+#'     \code{\link{chooseLambda}}, not a guarantee of numerical reliability.}
 #'   \item{time}{elapsed time in seconds.}
 #' }
 #'
@@ -276,13 +276,13 @@ checkFit <- function(fit, data, spatialCovs, jumps = TRUE, ncores = fit$conditio
 
   # --- barrier strength --------------------------------------------------------------------------------
   lam_sug <- NULL
-  if (!is.null(cond$barrier) && cond$model == "underdamped") {
+  if (!is.null(cond$barrier)) {
     p <- getPar(fit)
-    lam_sug <- signif(0.8 * .stability_limit("underdamped", p$sigma, p$gamma, max(data$dt[data$dt > 0])), 3)
+    lam_sug <- signif(0.8 * .stability_limit(cond$model, p$sigma, p$gamma, max(data$dt[data$dt > 0])), 3)
     if (identical(cond$lambda_mode, "tied") && problems)
       issues <- c(issues, sprintf(paste0("lambda = \"tied\" makes the wall very stiff for short time steps. A fixed ",
-                                         "lambda below the stability limit of the longest step, e.g. lambda = %g, ",
-                                         "may be better behaved; chooseLambda() checks that it is repeatable."), lam_sug))
+                                         "lambda (e.g. %g, a heuristic starting value) ",
+                                         "may help; use chooseLambda() to assess numerical repeatability."), lam_sug))
   }
 
   # --- suspects ----------------------------------------------------------------------------------------

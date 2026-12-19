@@ -14,7 +14,7 @@
 #'
 #' @param par List of parameters. For the "underdamped" model, this must include \code{beta} (a vector of length equal to the number of covariates), \code{sigma} (speed parameter), and \code{gamma} (friction parameter). For the "overdamped" model, this must include \code{beta} and \code{sigma}. If \code{measurementError} is specified, optional observation process parameters include \code{psi}, \code{psi_maj}, \code{b_maj}, \code{b_min} (error ellipses), \code{tau} (which can be specified by location class when \code{measurementError} is an EMF data frame), and \code{rho_o}. If (some) observations have \code{obs_dist = "t"}, this can also include \code{df}; if \code{obs_dist = "Huber"}, \code{k} (either can be given by error type and/or location class). See \code{\link{fitLangevin}}.
 #' @param barrierOnset Onset length of the barrier potential, in the units of the coordinates (or \code{"res"} for one cell of the barrier raster). Default: \code{"res"} (one raster cell); \code{0} gives the quadratic potential \eqn{\min(d,0)^2/2}. See \code{\link{fitLangevin}}. Stored in \code{attr(, "barrierOnset")} so that \code{fitLangevin(barrierOnset = NULL)} uses the same value.
-#' @param lambda Barrier strength. Either \code{"tied"} (default) or a non-negative number. With \code{"tied"} the barrier is a hard wall, defined exactly as in \code{\link{fitLangevin}}: at every simulation step the spring constant is the largest value for which the one-step transition is numerically stable, \eqn{\lambda_t = \lambda_{max}(\sigma, \gamma, \Delta t_t)}, computed from the true \code{sigma} and \code{gamma}. A number gives a soft wall of that fixed stiffness (e.g. for simulation studies of animals that do enter the restricted zone). Ignored if \code{barrier = NULL}. See Details.
+#' @param lambda Barrier strength. Either \code{"tied"} (default) or a non-negative number. With \code{"tied"}, the model approximates a hard boundary by computing stiffness at each step rather than estimating it. For overdamped movement, \eqn{\lambda_t = 2/(\sigma^2 \Delta_t)} is the largest stiffness that avoids overshoot: for a locally planar boundary and exact signed distance, the unsmoothed linear spring alone projects a restricted location onto the boundary in one step. For underdamped movement, the stiffness is the spectral stability limit of the linear frozen-force transition at the current \code{sigma}, \code{gamma} and step duration. Neither rule prevents all stochastic crossings. A number gives a soft wall of that fixed stiffness (e.g. for simulation studies of animals that do enter the restricted zone). Ignored if \code{barrier = NULL}. See Details.
 #' @param grad Interpolation used for the covariate surfaces (and the barrier distance) whose gradients give the habitat force: \code{"quintic"} (default), \code{"cubic"} or \code{"bilinear"}. See \code{\link{fitLangevin}}. When simulating from a fitted model, the fit's setting is used.
 #' @param timeStep Time step to use for the simulation. Determines the resolution of the discrete-time approximation of the continuous-time process. The smaller the \code{timeStep}, the more accurate the approximation. Ignored if \code{model} is a \code{fitLangevin} object and \code{conditional=TRUE}. Default: 0.01.
 #' @param nbAnimals Number of animals to simulate. Default: 1.
@@ -57,9 +57,9 @@
 #'
 #' @details
 #' \strong{Barrier strength (\code{lambda = "tied"}):}
-#' By default \code{simLangevin} uses the same rule as \code{\link{fitLangevin}}: at each simulation step the barrier spring constant is set to the stability limit \eqn{\lambda_{max}(\sigma, \gamma, \Delta t)} of the discretised SDE (see the barrier section below), i.e. the hardest wall the numerical solver can represent at that step. Because \eqn{\lambda_{max}} grows as \eqn{\Delta t} shrinks, the simulated wall is only as hard as \code{timeStep} allows; to mimic animals that never cross a barrier, simulate at a fine \code{timeStep} and use \code{subSample} to obtain the desired observation interval.
+#' By default \code{simLangevin} uses the same rule as \code{\link{fitLangevin}}. As the simulation step \eqn{\Delta t} shrinks, the simulated wall is only as hard as \code{timeStep} allows; to mimic animals that never cross a barrier, simulate at a fine \code{timeStep} and use \code{subSample} to obtain the desired observation interval.
 #'
-#' For tied simulations the returned object has \code{attr(, "lambda") = "tied"} (unchanged by \code{subSample}, because a hard wall remains a hard wall however often it is observed), so \code{fitLangevin(lambda = NULL)} also fits a tied barrier and \code{getUD} uses a hard wall. The value of the tied \eqn{\lambda} is stored separately in \code{attr(, "lambda_tied")} (natural scale), defined as \code{\link{fitLangevin}} reports it in \code{fit$conditions$lambda_report}: the stability limit at the median positive time step of the returned data (after any \code{subSample}), evaluated at the simulation's \eqn{\sigma} and \eqn{\gamma}. It can therefore be compared directly with \code{lambda_report} from a fit to the simulated data. For the \code{fitLangevin} method it is the fit's tied \eqn{\lambda}, \code{fit$conditions$lambda_report}. It is not the per-step value used inside the simulation, which is larger when \code{timeStep} is smaller than the observation interval. For a numeric \code{lambda} the stored value is the numeric stiffness, rescaled to the observation interval when \code{subSample} is used, and there is no \code{"lambda_tied"} attribute.
+#' For tied simulations the returned object has \code{attr(, "lambda") = "tied"} (unchanged by \code{subSample}, because a hard wall remains a hard wall however often it is observed), so \code{fitLangevin(lambda = NULL)} also fits a tied barrier and \code{getUD} uses a hard wall. The value of the tied \eqn{\lambda} is stored separately in \code{attr(, "lambda_tied")} (natural scale), defined as \code{\link{fitLangevin}} reports it in \code{fit$conditions$lambda_report}: the tied stiffness at the median positive time step of the returned data (after any \code{subSample}), evaluated at the simulation's \eqn{\sigma} and \eqn{\gamma}. It can therefore be compared directly with \code{lambda_report} from a fit to the simulated data. For the \code{fitLangevin} method it is the fit's tied \eqn{\lambda}, \code{fit$conditions$lambda_report}. It is not the per-step value used inside the simulation, which is larger when \code{timeStep} is smaller than the observation interval. For a numeric \code{lambda} the stored value is the numeric stiffness, rescaled to the observation interval when \code{subSample} is used, and there is no \code{"lambda_tied"} attribute.
 #'
 #'
 #' @return A data frame of class \code{dataLangevin} containing the simulated trajectories.
@@ -279,13 +279,13 @@ simLangevin.default <- function(model = c("underdamped", "overdamped"),
   }
 
   # --- 3. Barrier strength ---
-  # "tied": hard wall, lambda_t = stability limit at each step's dt (same rule as fitLangevin)
+  # "tied": hard wall, lambda_t = tied stiffness at each step's dt (same rule as fitLangevin)
   if (is.null(barrier)) {
     barrier_pen <- 0
   } else if (tied) {
     barrier_pen <- .stability_limit(model, sigma, gamma, dt_vec)
     if (length(unique(barrier_pen)) == 1L) barrier_pen <- barrier_pen[1]
-    message("   Barrier: tied to the stability limit at each time step (lambda = ", signif(min(barrier_pen), 4),
+    message("   Barrier: tied to the model-specific stiffness at each time step (lambda = ", signif(min(barrier_pen), 4),
             if (length(barrier_pen) > 1) paste0(" to ", signif(max(barrier_pen), 4)) else "", ")")
   } else {
     barrier_pen <- lambda
@@ -359,7 +359,7 @@ simLangevin.default <- function(model = c("underdamped", "overdamped"),
     }
   }
 
-  # true tied lambda, defined as in fitLangevin (stability limit at the median observed step);
+  # true tied lambda, defined as in fitLangevin (tied stiffness at the median observed step);
   # computed after subSample because that changes the observed steps
   if (!is.null(barrier) && tied) attr(out, "lambda_tied") <- .tied_lambda_value(model, sigma, gamma, out$dt)
 
@@ -662,7 +662,7 @@ simLangevin.fitLangevin <- function(model,
 
   if (!is.null(cond$barrier)) {
     attr(out, "lambda") <- if (tied) "tied" else cond$lambda
-    # the fit's tied lambda (fit$conditions$lambda_report: stability limit at the fit's median step)
+    # the fit's tied lambda (fit$conditions$lambda_report: tied stiffness at the fit's median step)
     if (tied) attr(out, "lambda_tied") <- if (!is.null(cond$lambda_report)) cond$lambda_report else
       .tied_lambda_value(cond$model, exp(fit$tmb_setup$parList$log_sigma) * scaleFactor,
                          if (cond$model == "underdamped") exp(fit$tmb_setup$parList$log_gamma) else 1, median_dt = dat$median_dt)
@@ -674,7 +674,7 @@ simLangevin.fitLangevin <- function(model,
 }
 
 # --- Lambda Helpers ---
-# Tied lambda on the natural scale, defined as fitLangevin reports it: the stability limit at the
+# Tied lambda on the natural scale, defined as fitLangevin reports it: the tied stiffness at the
 # median positive time step (steps <= 1e-6 are duplicated times, as in build_tmb_data).
 .tied_lambda_value <- function(model, sigma, gamma, dt = NULL, median_dt = NULL) {
   if (is.null(median_dt)) {
@@ -703,7 +703,7 @@ simLangevin.fitLangevin <- function(model,
   }
 }
 
-# Exact stability limit of the frozen-force one-step map (spectral radius 1).  Equals
+# Overdamped: projection. Underdamped: exact stability limit of the frozen-force one-step map (spectral radius 1).  Equals
 # .calc_lambda_limit() for gamma*dt <= 3.72; beyond that the eigenvalue -1 condition binds.
 .stability_limit <- function(model, sigma, gamma, dt) {
   if (model == "overdamped") return(2 / (sigma^2 * dt))

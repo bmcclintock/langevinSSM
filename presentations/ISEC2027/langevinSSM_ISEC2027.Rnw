@@ -1,9 +1,6 @@
 \documentclass[aspectratio=169,11pt]{beamer}
 % langevinSSM -- ISEC 2027, Merida, Mexico (12-minute talk)
 % Knit in RStudio: Tools > Global Options > Sweave > "Weave Rnw files using: knitr", then "Compile PDF".
-% The demos are NOT live: code chunks are eval=FALSE and the outputs/figures are pre-computed
-% (precompute/spermWhale_figures.R and precompute/narwhal_figures.R, run after spermWhale.R / narwhal.R).
-% Knitting needs only knitr: no data downloads and no model fitting.
 
 \usetheme{default}
 \usecolortheme{dove}
@@ -23,10 +20,6 @@
 
 \newcommand{\pkg}{\texttt{langevinSSM}}
 \newcommand{\refnote}[1]{{\color{gray}\footnotesize[#1]}}
-% include a figure if present, otherwise a labelled placeholder (figures are written by precompute/*.R)
-% Paths are relative to the folder holding this .Rnw (e.g. ~/presentations):
-%   figures/      all images        demo_output/  pre-computed console output
-% \figOr{file}{options}{how to make it}: include figures/file if it exists, otherwise draw a labelled box
 \newcommand{\figOr}[3]{\IfFileExists{figures/#1}{\includegraphics[#2]{figures/#1}}{\fbox{\parbox[c][0.5\textheight][c]{0.42\textwidth}{\centering\tiny Missing: \texttt{\detokenize{figures/#1}}\\[1ex]\detokenize{#3}}}}}
 
 \title{{\Huge {\tt \texttt{langevinSSM}}} \\ \vspace{0.5em} R package for inferring resource selection and utilization distributions from animal location data subject to measurement error, irregular sampling, and spatial constraints}
@@ -346,7 +339,7 @@ summary(narFit)
     \column{0.58\textwidth}
     \vspace{0.75em}
       \centering
-      \IfFileExists{figures/narwhal_fit.pdf}{\includegraphics[height=0.85\textheight,width=\textwidth,keepaspectratio]{figures/narwhal_fit.png}}{\figOr{narwhal_UD.png}{height=0.70\textheight,width=\textwidth,keepaspectratio}{run precompute/narwhal_figures.R}}\\[0.3em]
+      \IfFileExists{figures/narwhal_fit.png}{\includegraphics[height=0.85\textheight,width=\textwidth,keepaspectratio]{figures/narwhal_fit.png}}{\figOr{narwhal_UD.png}{height=0.70\textheight,width=\textwidth,keepaspectratio}{run precompute/narwhal_figures.R}}\\[0.3em]
       \scriptsize Estimated paths (orange) stay in the fjords, even where Argos fixes (grey) fall far inland
   \end{columns}
 \end{frame}

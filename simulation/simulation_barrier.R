@@ -76,7 +76,7 @@ for(isim in 1:nSims){
 
     barrier <- prepBarrier(water_mask)
 
-    covs <- list(cov1 = cov1, cov2 = cov2, d2c = d2c, d2coast = barrier/100, coast_barrier = barrier)
+    covs <- list(cov1 = cov1, cov2 = cov2, d2c = d2c, d2coast = barrier/100)
 
     sim_data <- tryCatch({
       out_data <- simLangevin(
@@ -84,7 +84,7 @@ for(isim in 1:nSims){
         obs_dist = obs_dist,
         par = sim_pars,
         spatialCovs = covs,
-        barrier = "coast_barrier",
+        barrier = barrier,
         nbAnimals = nbAnimals,
         obsPerAnimal = obsPerAnimal,
         timeStep = timeStep,
@@ -93,7 +93,7 @@ for(isim in 1:nSims){
       )
 
       pts <- cbind(out_data$x, out_data$y)
-      dist_vals <- terra::extract(covs$coast_barrier, pts)[, 1]
+      dist_vals <- terra::extract(barrier, pts)[, 1]
       land_idx <- which(dist_vals <= 0)
 
       if (length(land_idx) == 0) stop("No observed locations on land. Resimulating...")
@@ -103,7 +103,7 @@ for(isim in 1:nSims){
 
   }
 
-  trueUD <- getUD(covs, beta=sim_pars$beta, barrier="coast_barrier", lambda=attr(sim_data,"lambda"), log=TRUE, plot=FALSE)
+  trueUD <- getUD(covs, beta=sim_pars$beta, barrier=barrier, lambda=attr(sim_data,"lambda"), log=TRUE, plot=FALSE)
 
 
   par <- initialValues(sim_data,model=model,obs_dist = obs_dist,spatialCovs=covs[1:length(sim_pars$beta)],lambda="estimate")

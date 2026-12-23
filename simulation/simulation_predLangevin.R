@@ -77,12 +77,9 @@ for(isim in 1:nSims){
     barrier <- suppressMessages(prepBarrier(water_mask))
 
     covs <- list(cov1 = cov1, cov2 = cov2, d2c = d2c, d2coast = barrier/100)
-    if(includeBarrier) covs$coast_barrier <- barrier
 
     if(!includeBarrier){
       barrier <- NULL
-    } else {
-      barrier <- "coast_barrier"
     }
 
     sim_data <- tryCatch({
@@ -100,7 +97,7 @@ for(isim in 1:nSims){
 
       if(includeBarrier){
         pts <- cbind(out_data$x, out_data$y)
-        dist_vals <- terra::extract(covs$coast_barrier, pts)[, 1]
+        dist_vals <- terra::extract(barrier, pts)[, 1]
         land_idx <- which(dist_vals <= 0)
 
         if (length(land_idx) == 0) stop("No observed locations on land. Resimulating...")
@@ -111,8 +108,6 @@ for(isim in 1:nSims){
 
   }
 
-
-
   trueUD <- getUD(covs, beta=sim_pars$beta, barrier=barrier, lambda=attr(sim_data,"lambda"), log=TRUE, plot=FALSE)
 
   missDat <- sim_data %>% filter(!is.na(x))
@@ -120,43 +115,27 @@ for(isim in 1:nSims){
   class(missDat) <- "data.frame"
   missDat <- suppressWarnings(formatData(missDat))
 
-  lambda <- NULL
-  if(includeBarrier) {
-    fit0 <- tryCatch(suppressMessages(fitLangevin(
-      data = missDat,
-      model = model,
-      spatialCovs = covs,
-      barrier = barrier,
-      lambda = 0,
-      silent = TRUE
-    )),error=function(e) e)
+  fit_miss <- tryCatch(suppressMessages(fitLangevin(
+    data = missDat,
+    model = model,
+    spatialCovs = covs,
+    barrier=barrier,
+    lambda="estimate",
+    silent = TRUE
+  )),error=function(e) e)
 
-    if(!inherits(fit0,"error")) lambda <- suggestLambda(fit0,max(sim_data$dt))
-  } else fit0 <- NULL
+  if(!inherits(fit_miss,"error")){
+    fit_pred <- tryCatch(predLangevin(fit_miss,data=sim_data,spatialCovs=covs,barrier=barrier,model=model,silent=TRUE),error=function(e) e)
+    if(!inherits(fit_pred,"error")){
+      predMu <- fitted(fit_pred,parm="mu")
+      predCI <- confint(fit_pred,parm="mu")
 
-  if(!inherits(fit0,"error")){
-    fit_miss <- tryCatch(suppressMessages(fitLangevin(
-      data = missDat,
-      model = model,
-      spatialCovs = covs,
-      barrier=barrier,
-      lambda=lambda,
-      silent = TRUE
-    )),error=function(e) e)
-
-    if(!inherits(fit_miss,"error")){
-      fit_pred <- tryCatch(predLangevin(fit_miss,data=sim_data,spatialCovs=covs,model=model,silent=TRUE),error=function(e) e)
-      if(!inherits(fit_pred,"error")){
-        predMu <- fitted(fit_pred,parm="mu")
-        predCI <- confint(fit_pred,parm="mu")
-
-        predmuBias <- mean(abs(as.matrix(predMu[,c("mu.x","mu.y")]-sim_data[,c("mu.x","mu.y")])))
-        predmuSE <- mean(as.matrix(fit_pred$estimates$random$mu$se[,c("mu.x","mu.y")]))
-        predmuCov <- mean(predCI$`mu.x_2.5%` <= sim_data$mu.x & sim_data$mu.x <= predCI$`mu.x_97.5%` &
-                            predCI$`mu.y_2.5%` <= sim_data$mu.y & sim_data$mu.y <= predCI$`mu.y_97.5%` )
-      }
+      predmuBias <- mean(abs(as.matrix(predMu[,c("mu.x","mu.y")]-sim_data[,c("mu.x","mu.y")])))
+      predmuSE <- mean(as.matrix(fit_pred$estimates$random$mu$se[,c("mu.x","mu.y")]))
+      predmuCov <- mean(predCI$`mu.x_2.5%` <= sim_data$mu.x & sim_data$mu.x <= predCI$`mu.x_97.5%` &
+                          predCI$`mu.y_2.5%` <= sim_data$mu.y & sim_data$mu.y <= predCI$`mu.y_97.5%` )
     }
-  } else fit_miss <- fit_pred <- tryCatch(stop(),error=function(e) e)
+  }
 
   fit_true <- tryCatch(suppressMessages(fitLangevin(
     data = sim_data,

@@ -38,3 +38,5 @@ rsconnect/
 langevinSSM.Rproj
 simResults
 .posit/assistant
+simulation_predLangevin_results
+simulation_barrier_results
